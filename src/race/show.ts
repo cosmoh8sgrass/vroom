@@ -67,6 +67,8 @@ export class Show {
   private race: RaceView | null = null;
   private pending: Pending[] = [];
   private mine = new Set<string>();
+  /** Server id of a call to the id it had while it was only a guess here. */
+  private guessed = new Map<string, string>();
   private timeline: TimedCall[] = [];
   private lines = new Map<string, string>();
   private frameId = 0;
@@ -179,6 +181,7 @@ export class Show {
   settle(localId: string, serverId: string | null): void {
     if (serverId) {
       this.mine.add(serverId);
+      this.guessed.set(serverId, localId);
       const local = this.pending.find((p) => p.id === localId);
       if (local) local.serverId = serverId;
       if (this.race?.calls.some((c) => c.id === serverId)) this.pending = this.pending.filter((p) => p.id !== localId);
@@ -230,7 +233,7 @@ export class Show {
     }
     const call = current as CallView;
     // The local guess and the server's version of one call share a key, so the words don't jump twice.
-    const key = `${call.source}${Math.round(call.atMs / 700)}${call.text.slice(0, 6)}`;
+    const key = this.guessed.get(call.id) ?? call.id;
     if (this.snapshot.caption?.key === key) return;
     sound.hush();
     this.update({
