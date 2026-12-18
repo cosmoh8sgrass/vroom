@@ -34,15 +34,17 @@ export function Desk({ mic, micState, talking, hint, onMic, onSend }: Props) {
   const [start, setStart] = useState(() => Math.floor(Math.random() * IDEAS.length));
   const live = micState === "live";
   const [title, more] = SAYS[micState];
+  // Held sideways there is only room for words that matter right now.
+  const urgent = hint !== null || (micState !== "off" && !live);
   const ideas = [0, 1, 2, 3].map((i) => IDEAS[(start + i) % IDEAS.length]);
   const example = IDEAS[start % IDEAS.length];
 
   return (
-    <div className="absolute inset-x-0 bottom-0 z-10 mx-auto flex max-w-[940px] items-center gap-7 px-4 pb-4 max-md:flex-col max-md:gap-3.5 max-md:pb-4 landscape:max-md:flex-row landscape:max-md:pb-2">
+    <div className="absolute inset-x-0 bottom-0 z-10 mx-auto flex max-w-[940px] items-center gap-7 px-4 pb-4 max-md:flex-col max-md:gap-3.5 max-md:pb-4 short:flex-row! short:gap-4! short:pb-3!">
       <MicButton mic={mic} state={micState} onClick={onMic} />
       <div className="flex min-w-0 flex-1 flex-col gap-3 max-md:w-full">
-        <div className="text-milk max-md:text-center landscape:max-md:hidden">
-          <p className="font-display text-[clamp(19px,2.1vw,27px)] leading-tight [text-shadow:0_2px_0_rgb(27_20_49/.35)]">{live && talking ? "Go on…" : title}</p>
+        <div className={`text-milk max-md:text-center ${urgent ? "short:absolute short:bottom-full short:left-4 short:rounded-xl short:bg-ink short:px-3 short:py-1.5" : "short:hidden"}`}>
+          <p className="short:hidden font-display text-[clamp(19px,2.1vw,27px)] leading-tight [text-shadow:0_2px_0_rgb(27_20_49/.35)]">{live && talking ? "Go on…" : title}</p>
           <p className="text-[15px] leading-snug text-milk/95" role="status">{hint ?? (live ? <>Try “{example}”.</> : more)}</p>
         </div>
         <form
@@ -66,7 +68,7 @@ export function Desk({ mic, micState, talking, hint, onMic, onSend }: Props) {
           />
           <button type="submit" aria-label="Make it happen" className="press grid size-10 shrink-0 place-items-center rounded-full bg-tomato text-milk hover:bg-[#ff6142]"><SendIcon /></button>
         </form>
-        <div className="scrollbar-none -mx-4 flex gap-2 overflow-x-auto px-4 pt-0.5 pb-1.5 md:mx-0 md:px-0" aria-label="Ideas. Press one and it happens.">
+        <div className="scrollbar-none short:hidden -mx-4 flex gap-2 overflow-x-auto px-4 pt-0.5 pb-1.5 md:mx-0 md:px-0" aria-label="Ideas. Press one and it happens.">
           {ideas.map((idea) => (
             <button
               key={idea}
@@ -104,9 +106,9 @@ function MicButton({ mic, state, onClick }: { mic: Mic | null; state: MicState; 
         tone={live ? "milk" : "tomato"}
         onClick={onClick}
         aria-pressed={live}
-        className={`sticker relative gap-3 font-display text-[20px] md:size-[140px] md:flex-col md:gap-1.5 md:px-2 md:text-[15px] max-md:px-7 max-md:py-3.5 landscape:max-md:px-4 landscape:max-md:py-2.5 ${live ? "text-tomato!" : ""}`}
+        className={`sticker relative gap-3 font-display text-[20px] md:size-[140px] md:flex-col md:gap-1.5 md:px-2 md:text-[15px] max-md:px-7 max-md:py-3.5 short:h-auto! short:w-auto! short:flex-row! short:gap-2! short:px-5! short:py-3! short:text-[15px]! ${live ? "text-tomato!" : ""}`}
       >
-        <MicIcon className="size-7 md:size-11" />
+        <MicIcon className="size-7 md:size-11 short:size-6!" />
         {live ? "On air" : state === "asking" ? "Asking…" : "Take the mic"}
       </Button>
     </div>

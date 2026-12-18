@@ -168,7 +168,7 @@ export function Track({ code }: { code: string }) {
     <main className="relative h-full overflow-hidden bg-sun select-none" onPointerDown={() => { idle.current = 0; }}>
       <h1 className="sr-only">Called It: a race where whatever the commentator says happens</h1>
       <canvas ref={canvas} className="absolute inset-0 size-full" aria-hidden />
-      <header className="absolute inset-x-0 top-0 z-30 flex items-start justify-between p-4 landscape:max-sm:p-2.5">
+      <header className="absolute inset-x-0 top-0 z-30 flex items-start justify-between p-4 short:p-2.5">
         <Logo />
         <div className="flex items-center gap-3.5">
           <Watching code={code} />
@@ -213,7 +213,7 @@ function Invite({ onCopied }: { onCopied: () => void }) {
     if (navigator.share && matchMedia("(pointer: coarse)").matches) await navigator.share({ title: "Called It", text: "Whatever we say happens in this race:", url }).catch(() => undefined);
     else await navigator.clipboard.writeText(url).then(onCopied, () => window.prompt("Copy this link", url));
   };
-  return <Button onClick={() => void share()} aria-label="Invite a friend to this track" className="max-sm:px-3"><FriendIcon /><span className="max-sm:hidden">Invite</span></Button>;
+  return <Button onClick={() => void share()} aria-label="Invite a friend to this track" className="max-sm:px-3"><FriendIcon /><span className="max-sm:hidden short:hidden">Invite</span></Button>;
 }
 
 function ShareReplay({ raceId, take, tell, mine }: { raceId: string; take: { current: { raceId: string; offsetMs: number; blob: Promise<Blob> } | null }; tell: (text: string) => void; mine: boolean }) {

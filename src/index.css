@@ -2,6 +2,9 @@
 @import "@fontsource/dela-gothic-one/latin-400.css";
 @import "@fontsource-variable/instrument-sans";
 
+/* A phone held sideways: wide, but with hardly any height. */
+@custom-variant short (@media (max-height: 480px));
+
 @theme {
   --color-ink: #1b1431;
   --color-plum: #3a2a63;

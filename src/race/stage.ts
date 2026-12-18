@@ -64,7 +64,7 @@ export class Stage {
     const tall = h > w * 1.1;
     const v = this.view;
     // The desk under the track needs a fixed number of pixels, however small the window is.
-    const bottom = tall ? h * 0.665 : Math.max(h * 0.66, h - 196);
+    const bottom = tall ? h * 0.665 : h <= 480 ? h - 80 : Math.max(h * 0.66, h - 196);
     Object.assign(v, { w, h, top: h * (tall ? 0.36 : 0.41), bottom, slant: tall ? 0.5 : 0.72 });
     this.pen = new Pen(this.c);
     this.scenery.resize(v.top * (tall ? 0.115 : 0.135), this.dpr);
@@ -866,7 +866,7 @@ export class Stage {
     const small = v.w < 720;
     const x0 = small ? 34 : v.w * 0.3;
     const x1 = small ? v.w - 40 : v.w * 0.7;
-    const y = small ? (tall ? 84 : 66) : 40;
+    const y = small ? (tall ? 84 : 66) : v.h <= 480 ? 30 : 40;
     const size = small ? 27 : 34;
     c.strokeStyle = INK;
     c.lineCap = "round";
