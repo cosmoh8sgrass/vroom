@@ -114,7 +114,7 @@ export function Offline() {
   }, [isWebSocketConnected]);
   if (isWebSocketConnected || !long) return null;
   return (
-    <p className="sticker-sm fixed inset-x-0 top-20 z-50 mx-auto w-fit rounded-full bg-tomato px-5 py-2.5 font-bold text-milk short:top-14" role="status">
+    <p className="sticker-sm fixed inset-x-0 top-[70px] z-50 mx-auto w-fit rounded-full bg-tomato px-5 py-2 font-bold whitespace-nowrap text-milk sm:top-4 short:top-2.5" role="status">
       {hasEverConnected ? "Lost the track. Getting back on…" : "Can't reach the track yet. Still trying…"}
     </p>
   );

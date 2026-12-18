@@ -227,7 +227,7 @@ export function Track({ code }: { code: string }) {
       <header className="absolute inset-x-0 top-0 z-30 flex items-start justify-between p-4 short:p-2.5">
         <Logo />
         <div className="flex items-center gap-3.5">
-          <Watching code={code} />
+          {view && <Watching code={code} />}
           <Invite onCopied={() => tell("Link copied. Anyone who opens it can call this race too.")} />
           <SoundButton />
         </div>
