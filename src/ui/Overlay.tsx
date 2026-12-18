@@ -66,12 +66,14 @@ export function Result({ snapshot, recap, children }: { snapshot: Snapshot; reca
     <section
       className="absolute z-30 flex flex-col gap-4 max-md:inset-x-4 max-md:bottom-6 max-md:items-center max-md:text-center md:top-1/2 md:left-[58%] md:w-[min(38vw,520px)] md:-translate-y-1/2 md:gap-6 short:gap-3!"
       style={{ animation: "pop-in 400ms 900ms both" }}
-      aria-live="polite"
     >
-      <h2 className="font-display text-[clamp(34px,5.4vw,78px)] leading-[0.95] text-sun uppercase">
-        {winner.name}<br /><span className="text-milk">wins it!</span>
-      </h2>
-      {recap && <p className="max-w-[44ch] text-[clamp(15px,1.5vw,21px)] leading-snug text-cream">{recap}</p>}
+      {/* Only the result is read out. The button below it counts down every second. */}
+      <div className="flex flex-col gap-4 md:gap-6 short:gap-3! max-md:items-center" aria-live="polite">
+        <h2 className="font-display text-[clamp(34px,5.4vw,78px)] leading-[0.95] text-sun uppercase">
+          {winner.name}<br /><span className="text-milk">wins it!</span>
+        </h2>
+        {recap && <p className="max-w-[44ch] text-[clamp(15px,1.5vw,21px)] leading-snug text-cream">{recap}</p>}
+      </div>
       <div className="flex flex-wrap items-center gap-4 max-md:justify-center">{children}</div>
     </section>
   );

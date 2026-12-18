@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Mic, MicState } from "../voice/mic";
 import { Button, MicIcon, SendIcon } from "./bits";
 
@@ -17,6 +17,7 @@ const SAYS: Record<MicState, [title: string, more: string]> = {
   blocked: ["The mic is blocked", "Allow it from the icon in your address bar, or type your call here."],
   missing: ["No microphone found", "Type your call instead. It works just the same."],
   busy: ["A lot of people are shouting", "Type your call for now, or try the mic again in a minute."],
+  spent: ["The mic is done for today", "It can only listen for so long each day. Type your call instead. It works just the same."],
   unavailable: ["The mic is taking a break", "Type your call instead. It works just the same."],
 };
 
@@ -25,12 +26,24 @@ interface Props {
   micState: MicState;
   talking: boolean;
   hint: string | null;
+  /** What is being typed. It lives outside, because this desk goes away between races. */
+  text: string;
+  setText: (text: string) => void;
   onMic: () => void;
-  onSend: (text: string, source: "typed" | "tap") => void;
+  /** False if nothing came of it, so the words can stay for another go. */
+  onSend: (text: string, source: "typed" | "tap") => boolean;
 }
 
-export function Desk({ mic, micState, talking, hint, onMic, onSend }: Props) {
-  const [text, setText] = useState("");
+/** Somebody was in the middle of typing when the last race ended. */
+let midSentence = false;
+
+export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSend }: Props) {
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const box = input.current;
+    if (midSentence) box?.focus();
+    return () => { midSentence = document.activeElement === box; };
+  }, []);
   const [start, setStart] = useState(() => Math.floor(Math.random() * IDEAS.length));
   const live = micState === "live";
   const [title, more] = SAYS[micState];
@@ -52,11 +65,11 @@ export function Desk({ mic, micState, talking, hint, onMic, onSend }: Props) {
           onSubmit={(e) => {
             e.preventDefault();
             if (!text.trim()) return;
-            onSend(text.trim(), "typed");
-            setText("");
+            if (onSend(text.trim(), "typed")) setText("");
           }}
         >
           <input
+            ref={input}
             value={text}
             onChange={(e) => setText(e.target.value)}
             maxLength={200}

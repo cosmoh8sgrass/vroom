@@ -74,6 +74,13 @@ describe("the race", () => {
     expect(state.moments.some((m) => m.type === "tripOver" && m.thing === "traffic cone")).toBe(true);
   });
 
+  test("calls made before the gun happen in the order they were made, whatever their ids", () => {
+    for (const [first, second] of [["a", "b"], ["b", "a"]]) {
+      const moments = at(new RaceSim(3, [call(0, "Moose falls asleep", first), call(0, "Moose explodes", second)]), 1).moments;
+      expect(moments.filter((m) => m.who === 0).map((m) => m.type).slice(0, 2)).toEqual(["sleep", "explode"]);
+    }
+  });
+
   test("calls after the finish change nothing", () => {
     const clean = new RaceSim(12).runToFinish();
     const late = new RaceSim(12, [call(clean.tick / TICKS_PER_SECOND + 1, "Kevin wins")]).runToFinish();

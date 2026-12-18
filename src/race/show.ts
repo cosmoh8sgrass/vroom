@@ -59,6 +59,7 @@ const PODIUM_AFTER_MS = 1900;
 const PODIUM_LATEST_MS = 5500;
 /** How long one of our spoken lines can still come back in through a microphone. */
 const ECHO_MS = 8000;
+const CLOCK_SLACK_TICKS = TICKS_PER_SECOND / 4;
 const words = (text: string): string[] => text.toLowerCase().match(/[a-z']+/g) ?? [];
 const house = new Map<string, string>(HOUSE_LINES.map((l) => [l.key, l.text]));
 
@@ -143,11 +144,7 @@ export class Show {
     if (fresh) {
       this.pending = [];
       this.spoken.clear();
-      this.podiumAt = null;
-      this.lastCount = null;
-      this.timeline = this.merge();
-      this.stage.start(race.seed, this.timeline);
-      this.update({ phase: "countdown", caption: null, finishers: [], podiumFor: 0, count: null });
+      this.begin();
       for (const call of this.timeline.slice(0, 4)) if (isHouse(call)) this.warm(call.key);
     } else {
       const known = new Set(race.calls.map((c) => c.id));
@@ -155,6 +152,14 @@ export class Show {
       this.refresh();
     }
     this.stage.setPictures(race.pictures);
+  }
+
+  private begin(): void {
+    this.podiumAt = null;
+    this.lastCount = null;
+    this.timeline = this.merge();
+    this.stage.start(this.race!.seed, this.timeline);
+    this.update({ phase: "countdown", caption: null, finishers: [], podiumFor: 0, count: null });
   }
 
   private warm(key: string): void {
@@ -219,6 +224,11 @@ export class Show {
     const race = this.race;
     if (!race) return;
     const ms = this.now(race);
+    // The race only runs forward, so a clock that was fast and got corrected would freeze it.
+    if (this.stage.state.tick > (Math.max(0, ms) / 1000) * TICKS_PER_SECOND + CLOCK_SLACK_TICKS) {
+      this.begin();
+      this.stage.setPictures(race.pictures);
+    }
     this.stage.frame(ms, dt);
     this.countdown(ms);
     this.caption(ms);

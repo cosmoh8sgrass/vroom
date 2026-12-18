@@ -21,12 +21,16 @@ test("microphone passes run out for the day before the credit does", async () =>
   // The limiter starts its day at a random hour; this pins it so the day can't roll over mid-test.
   vi.spyOn(Math, "random").mockReturnValue(0);
   let given = 0;
+  let last = "";
   // Twenty made-up browsers taking turns stay under both limits per minute all day long.
   for (let i = 0; i < 1500; i++) {
-    if (await t.mutation(internal.voice.allowMic, { casterId: `made-up-browser-${i % 20}` })) given++;
+    last = await t.mutation(internal.voice.allowMic, { casterId: `made-up-browser-${i % 20}` });
+    if (last === "ok") given++;
     vi.setSystemTime(Date.now() + 1000);
   }
   expect(given).toBe(500);
+  // Not "busy", which tells people to try again in a minute.
+  expect(last).toBe("spent");
 });
 
 test("a race people called is summed up out loud, once", async () => {

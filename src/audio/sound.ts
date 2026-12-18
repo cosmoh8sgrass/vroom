@@ -1,3 +1,4 @@
+import { recall, remember } from "../lib/storage";
 import { Sfx, type SfxName } from "./sfx";
 
 const KEY = "called-it:sound";
@@ -17,7 +18,7 @@ class Sound {
   private music = false;
   private micLive = false;
   private listeners = new Set<() => void>();
-  on = localStorage.getItem(KEY) !== "off";
+  on = recall(KEY) !== "off";
 
   get unlocked(): boolean {
     return this.context?.state === "running";
@@ -58,7 +59,7 @@ class Sound {
 
   toggle(): void {
     this.on = !this.on;
-    localStorage.setItem(KEY, this.on ? "on" : "off");
+    remember(KEY, this.on ? "on" : "off");
     this.unlock();
     this.master!.gain.setTargetAtTime(this.on ? 1 : 0, this.context!.currentTime, 0.03);
     this.changed();

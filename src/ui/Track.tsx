@@ -1,14 +1,15 @@
 import usePresence from "@convex-dev/presence/react";
-import { useConvex, useMutation, useQuery } from "convex/react";
+import { useAction, useConvex, useMutation, useQuery } from "convex/react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { parseCall } from "../../shared/parser";
 import { sound } from "../audio/sound";
 import { casterId, tabId } from "../lib/caster";
-import { serverNow } from "../lib/clock";
+import { serverNow, useClockSet } from "../lib/clock";
 import { Show, type RaceView, type Snapshot } from "../race/show";
 import { Mic, type Heard, type MicState } from "../voice/mic";
+import { transcriber } from "../voice/transcribe";
 import { Button, EyeIcon, FriendIcon, Link, Logo, MicIcon, SoundButton } from "./bits";
 import { Desk } from "./Desk";
 import { CaptionBand, Countdown, Result } from "./Overlay";
@@ -30,6 +31,14 @@ export function Track({ code }: { code: string }) {
   const call = useMutation(api.rooms.call);
   const finish = useMutation(api.rooms.finish);
   const nextRace = useMutation(api.rooms.nextRace);
+  const wake = useMutation(api.rooms.wake);
+  const online = useCallback(() => convex.connectionState().isWebSocketConnected, [convex]);
+
+  // An old track has no race until somebody opens its link again.
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    if (view === null) void wake({ code }).then((exists) => setMissing(!exists)).catch(() => undefined);
+  }, [view, wake, code]);
 
   const [show, setShow] = useState<Show | null>(null);
   const canvas = useCallback((element: HTMLCanvasElement) => {
@@ -48,7 +57,8 @@ export function Track({ code }: { code: string }) {
     hintTimer.current = window.setTimeout(() => setHint(null), 4200);
   }, []);
 
-  useEffect(() => { if (show && view) show.load(view); }, [show, view]);
+  const clockSet = useClockSet();
+  useEffect(() => { if (show && view && clockSet) show.load(view); }, [show, view, clockSet]);
   useEffect(() => { if (show && lines) show.setLines(lines); }, [show, lines]);
 
   // ---------- calling ----------
@@ -59,27 +69,34 @@ export function Track({ code }: { code: string }) {
   const latest = useRef({ show, view, snapshot });
   useEffect(() => { latest.current = { show, view, snapshot }; });
 
-  const send = useCallback(async (text: string, source: "voice" | "typed" | "tap", heardMs: number | null = null) => {
+  /** True if the race took it. */
+  const send = useCallback((text: string, source: "voice" | "typed" | "tap", heardMs: number | null = null): boolean => {
     const { show, view, snapshot } = latest.current;
-    if (!show || !view) return;
-    if (source === "voice" && show.isEcho(text)) return;
-    if (snapshot.phase === "podium") return tell("That race is over. Save it for the next one.");
+    const no = (why: string) => { tell(why); return false; };
+    if (!show || !view || (source === "voice" && show.isEcho(text))) return false;
+    if (snapshot.phase === "podium") return no("That race is over. Save it for the next one.");
+    // Sent now, it would wait for the connection and land long after its moment.
+    if (!online()) return no("You're offline, so the track can't hear you. Hang on.");
     const before = view.calls.at(-1)?.events.map((e) => e.who).find((w) => w !== undefined && w >= 0) ?? null;
     const { events, improvised } = parseCall(text, { lastRacer: before });
     if (events.length === 0) {
-      return tell(source === "voice" ? `Heard “${text.slice(0, 60)}”. Name a runner, like “Crab falls asleep”.` : "Name a runner or a thing, like “Crab trips over a trombone”.");
+      return no(source === "voice" ? `Heard “${text.slice(0, 60)}”. Name a runner, like “Crab falls asleep”.` : "Name a runner or a thing, like “Crab trips over a trombone”.");
     }
     idle.current = 0;
     lastUseful.current = Date.now();
     const atMs = Math.max(0, Math.round(show.raceMs));
     if (show.raceMs < 0) tell("Saved for the starting gun.");
     const local = show.addLocal({ text, source, atMs, events, improvised, heardMs });
-    const answer = await call({ raceId: view.id as Id<"races">, casterId, text, source, atMs, ...(heardMs === null ? {} : { heardMs }) }).catch(() => null);
-    show.settle(local, answer?.status === "ok" ? answer.callId : null);
-    if (!answer) tell("That one didn't reach the track. Check your connection.");
-    else if (answer.status === "limited") tell("Easy! Let them catch their breath for a second.");
-    else if (answer.status === "over") tell("Just too late. Save it for the next race.");
-  }, [call, tell]);
+    const sent = call({ raceId: view.id as Id<"races">, casterId, text, source, atMs, ...(heardMs === null ? {} : { heardMs }) });
+    void sent.catch(() => null).then((answer) => {
+      show.settle(local, answer?.status === "ok" ? answer.callId : null);
+      if (!answer) tell("That one didn't reach the track. Try it again.");
+      else if (answer.status === "limited") tell("Easy! Let them catch their breath for a second.");
+      else if (answer.status === "full") tell("This race can't take any more. Save it for the next one.");
+      else if (answer.status === "over") tell("Just too late. Save it for the next race.");
+    });
+    return true;
+  }, [call, online, tell]);
 
   // ---------- microphone ----------
 
@@ -87,11 +104,11 @@ export function Track({ code }: { code: string }) {
   const [talking, setTalking] = useState(false);
   const [mic, setMic] = useState<Mic | null>(null);
   const heard = useRef<(h: Heard) => void>(() => undefined);
-  useEffect(() => { heard.current = (h) => void send(h.text, "voice", h.heardMs); }, [send]);
+  useEffect(() => { heard.current = (h) => { send(h.text, "voice", h.heardMs); }; }, [send]);
   const toggleMic = useCallback(() => {
     let current = mic;
     if (!current) {
-      current = new Mic(() => convex.action(api.voice.micToken, { casterId }), {
+      current = new Mic(transcriber(() => convex.action(api.voice.micToken, { casterId })), {
         state: setMicState,
         talking: setTalking,
         heard: (h) => heard.current(h),
@@ -132,11 +149,13 @@ export function Track({ code }: { code: string }) {
       idle.current = 0;
       if (e.code !== "Space" || e.repeat || (e.target instanceof HTMLElement && e.target.closest("input,button,a"))) return;
       e.preventDefault();
+      // Somebody still typing when the race ended would take the mic without meaning to.
+      if (latest.current.snapshot.phase === "podium" && mic?.state !== "live") return;
       toggleMic();
     };
     addEventListener("keydown", press);
     return () => removeEventListener("keydown", press);
-  }, [toggleMic]);
+  }, [mic, toggleMic]);
 
   // ---------- your own voice, for the replay ----------
 
@@ -157,7 +176,9 @@ export function Track({ code }: { code: string }) {
 
   // ---------- keeping the races coming ----------
 
-  const [resting, setResting] = useState(false);
+  /** The race after which nobody seemed to be here. */
+  const [restingAfter, setRestingAfter] = useState<string | null>(null);
+  const resting = restingAfter !== null && restingAfter === raceId;
   useEffect(() => {
     if (!raceId) return;
     return () => { idle.current += 1; };
@@ -166,26 +187,28 @@ export function Track({ code }: { code: string }) {
     let busy = 0;
     const timer = setInterval(() => {
       const { show, view, snapshot } = latest.current;
-      if (!show || !view || document.hidden || Date.now() < busy) return;
+      if (!show || !view || document.hidden || Date.now() < busy || !online()) return;
       const stale = show.raceMs > 80_000 && snapshot.podiumFor < 2;
       if (snapshot.phase === "podium" && !view.result) {
         busy = Date.now() + 1200;
         void finish({ raceId: view.id as Id<"races"> }).catch(() => undefined);
       } else if (snapshot.phase === "podium" && (snapshot.podiumFor >= PODIUM_SECONDS || stale)) {
-        if (idle.current >= IDLE_RACES) return setResting(true);
+        if (idle.current >= IDLE_RACES) return setRestingAfter(view.id);
         busy = Date.now() + 2500;
         void nextRace({ code, after: view.number }).catch(() => undefined);
       }
     }, 300);
     return () => clearInterval(timer);
-  }, [code, finish, nextRace]);
+  }, [code, finish, nextRace, online]);
   const skip = () => {
     idle.current = 0;
-    setResting(false);
+    setRestingAfter(null);
     if (view) void nextRace({ code, after: view.number }).catch(() => tell("Couldn't reach the track."));
   };
 
-  if (view === null) {
+  const [text, setText] = useState("");
+
+  if (view === null && missing) {
     return (
       <main className="grid h-full place-items-center bg-sun p-6 text-center text-ink">
         <div className="flex flex-col items-center gap-6">
@@ -212,7 +235,7 @@ export function Track({ code }: { code: string }) {
 
       <CaptionBand caption={snapshot.caption} talking={talking && snapshot.phase !== "podium"} />
       <Countdown count={snapshot.count} />
-      {snapshot.phase !== "podium" && <Desk mic={mic} micState={micState} talking={talking} hint={hint} onMic={toggleMic} onSend={(text, source) => void send(text, source)} />}
+      {snapshot.phase !== "podium" && <Desk mic={mic} micState={micState} talking={talking} hint={hint} text={text} setText={setText} onMic={toggleMic} onSend={send} />}
 
       <Result snapshot={snapshot} recap={view?.recapText ?? null}>
         <Button tone="tomato" className="px-6 py-3 text-lg" onClick={skip}>
@@ -233,7 +256,7 @@ const never = () => () => undefined;
 const empty = () => EMPTY;
 
 function Watching({ code }: { code: string }) {
-  const people = usePresence(api.presence, code, tabId)?.filter((p) => p.online).length ?? 1;
+  const people = usePresence(api.presence, code, tabId, 20_000)?.filter((p) => p.online).length ?? 1;
   if (people < 2) return null;
   return (
     <span className="sticker-sm inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-2 font-bold text-cream" title={`${people} people on this track`}>
@@ -261,8 +284,7 @@ interface ShareProps {
 }
 
 function ShareReplay({ raceId, takes, spoken, tell }: ShareProps) {
-  const uploadUrl = useMutation(api.replays.uploadUrl);
-  const save = useMutation(api.replays.saveRecording);
+  const share = useAction(api.replays.share);
   const [voice, setVoice] = useState<"idle" | "saving" | "saved">("idle");
   const copy = async () => {
     const url = `${location.origin}/replay/${raceId}`;
@@ -275,14 +297,11 @@ function ShareReplay({ raceId, takes, spoken, tell }: ShareProps) {
     if (!best) return tell("There's no recording of you from this race.");
     setVoice("saving");
     try {
-      const url = await uploadUrl({ casterId });
-      if (!url) throw new Error("No upload allowed right now");
       const blob = await best.blob;
-      const sent = await fetch(url, { method: "POST", headers: { "Content-Type": blob.type }, body: blob });
-      const { storageId } = (await sent.json()) as { storageId: Id<"_storage"> };
-      if (!(await save({ raceId: raceId as Id<"races">, casterId, audioId: storageId, offsetMs: best.fromMs }))) throw new Error("Not saved");
-      setVoice("saved");
-      tell("Your voice is in the replay. Anyone with the link can hear it.");
+      const answer = await share({ raceId: raceId as Id<"races">, casterId, audio: await blob.arrayBuffer(), type: blob.type, offsetMs: best.fromMs });
+      if (answer === "refused") throw new Error("The server turned it down");
+      setVoice(answer === "saved" ? "saved" : "idle");
+      tell(answer === "saved" ? "Your voice is in the replay. Anyone with the link can hear it." : "Six people are in this replay already, so it's full.");
     } catch (error) {
       console.warn("Recording not saved", error);
       setVoice("idle");

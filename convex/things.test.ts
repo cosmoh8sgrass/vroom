@@ -66,6 +66,22 @@ test("a thing that is already drawn is never paid for again", async () => {
   expect(await thing(t, "piano")).toMatchObject({ status: "ready", attempts: 1, count: 2, imageId: first?.imageId });
 });
 
+test("every ask for a picture gets its own answer, even on a fresh database", async () => {
+  // Two deployments with the same key: the second must not be handed the first one's dead link.
+  const keys: unknown[] = [];
+  for (let i = 0; i < 2; i++) {
+    const t = setup();
+    tregWorks();
+    await shout(t, "Kevin is hit by a piano");
+    await settle(t);
+    const asked = network.mock.calls.filter(([url]) => url.includes("flux-schnell")).at(-1)!;
+    keys.push(new Headers(asked[1]?.headers).get("Idempotency-Key"));
+    vi.advanceTimersByTime(MINUTE_MS);
+  }
+  expect(keys[0]).toMatch(/piano/);
+  expect(keys[0]).not.toBe(keys[1]);
+});
+
 test("a picture that failed is tried again later, and not for ever", async () => {
   const t = setup();
   tregIsDown();

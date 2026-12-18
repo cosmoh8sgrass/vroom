@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { ALL_SPOKEN_LINES } from "../shared/house";
 import { internal } from "./_generated/api";
 import { action, env, internalAction, internalMutation, internalQuery, query, type ActionCtx } from "./_generated/server";
-import { limiter } from "./limits";
+import { limiter, placeOf } from "./limits";
 
 /** Irish, fast and excited: the closest thing to a real race caller. */
 const CASTER_VOICE = "aai-brayden";
@@ -10,10 +10,12 @@ const TOKEN_SECONDS = 300;
 
 export const allowMic = internalMutation({
   args: { casterId: v.string() },
-  handler: async (ctx, { casterId }) => {
+  handler: async (ctx, { casterId }): Promise<"ok" | "busy" | "spent"> => {
     const mine = await limiter.limit(ctx, "micToken", { key: casterId });
-    if (!mine.ok) return false;
-    return (await limiter.limit(ctx, "micTokenSite")).ok && (await limiter.limit(ctx, "micTokenDay")).ok;
+    if (!mine.ok || !(await limiter.limit(ctx, "micTokenSite")).ok) return "busy";
+    const place = await placeOf(ctx);
+    if (place && !(await limiter.limit(ctx, "micTokenPlace", { key: place })).ok) return "spent";
+    return (await limiter.limit(ctx, "micTokenDay")).ok ? "ok" : "spent";
   },
 });
 
@@ -24,9 +26,11 @@ export const allowMic = internalMutation({
  */
 export const micToken = action({
   args: { casterId: v.string() },
-  handler: async (ctx, { casterId }): Promise<{ status: "ok"; token: string; expiresAt: number } | { status: "busy" | "off" }> => {
+  handler: async (ctx, { casterId }): Promise<{ status: "ok"; token: string; lastsMs: number } | { status: "busy" | "spent" | "off" }> => {
     if (!env.ASSEMBLYAI_API_KEY) return { status: "off" };
-    if (casterId.length > 64 || !(await ctx.runMutation(internal.voice.allowMic, { casterId }))) return { status: "busy" };
+    if (casterId.length > 64) return { status: "busy" };
+    const allowed = await ctx.runMutation(internal.voice.allowMic, { casterId });
+    if (allowed !== "ok") return { status: allowed };
     const off = { enabled: false };
     const response = await fetch("https://token.assemblyai.com/v1/token", {
       method: "POST",
@@ -42,7 +46,7 @@ export const micToken = action({
       return { status: "off" };
     }
     const { token } = (await response.json()) as { token: string };
-    return { status: "ok", token, expiresAt: Date.now() + (TOKEN_SECONDS - 30) * 1000 };
+    return { status: "ok", token, lastsMs: (TOKEN_SECONDS - 30) * 1000 };
   },
 });
 

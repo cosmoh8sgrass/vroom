@@ -1,10 +1,13 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { action, internalMutation, query, type MutationCtx } from "./_generated/server";
 import { limiter } from "./limits";
 import { casterIdOk, RACE_OVER_MS, raceCalls, raceView } from "./rooms";
 import { casterName } from "./text";
 
 const MAX_RECORDING_BYTES = 1_500_000;
+const MAX_VOICES = 6;
 
 export const get = query({
   args: { raceId: v.string() },
@@ -12,7 +15,7 @@ export const get = query({
     const raceId = ctx.db.normalizeId("races", args.raceId);
     const race = raceId ? await ctx.db.get("races", raceId) : null;
     if (!race?.result) return null;
-    const recordings = await ctx.db.query("recordings").withIndex("by_race", (q) => q.eq("raceId", race._id)).take(6);
+    const recordings = await ctx.db.query("recordings").withIndex("by_race", (q) => q.eq("raceId", race._id)).take(MAX_VOICES);
     return {
       race: await raceView(ctx, race),
       recordings: await Promise.all(
@@ -22,32 +25,53 @@ export const get = query({
   },
 });
 
-export const uploadUrl = mutation({
-  args: { casterId: v.string() },
-  handler: async (ctx, { casterId }) => {
-    if (!casterIdOk(casterId)) return null;
-    const mine = await limiter.limit(ctx, "recording", { key: casterId });
-    if (!mine.ok) return null;
-    const site = await limiter.limit(ctx, "recordingSite");
-    return site.ok ? await ctx.storage.generateUploadUrl() : null;
+type Answer = "saved" | "full" | "refused";
+const take = { raceId: v.id("races"), casterId: v.string(), offsetMs: v.number() };
+
+/** Null means this voice may go in. */
+async function objection(ctx: MutationCtx, { raceId, casterId, offsetMs }: { raceId: Id<"races">; casterId: string; offsetMs: number }): Promise<Answer | null> {
+  if (!casterIdOk(casterId) || !(Math.abs(offsetMs) <= RACE_OVER_MS)) return "refused";
+  const there = await ctx.db.query("recordings").withIndex("by_race", (q) => q.eq("raceId", raceId)).take(MAX_VOICES);
+  if (there.some((r) => r.casterId === casterId)) return "saved";
+  if (there.length >= MAX_VOICES) return "full";
+  return (await raceCalls(ctx, raceId)).some((c) => c.casterId === casterId && c.source === "voice") ? null : "refused";
+}
+
+/**
+ * Add your own voice to a replay. Only people who called the race out loud can.
+ * The file comes through here, not through an upload link: a link takes files of
+ * any size from anyone who holds it.
+ */
+export const share = action({
+  args: { ...take, audio: v.bytes(), type: v.string() },
+  handler: async (ctx, { audio, type, ...mine }): Promise<Answer> => {
+    if (audio.byteLength > MAX_RECORDING_BYTES || !/^audio\/[a-z0-9]+$/.test(type)) return "refused";
+    const no = await ctx.runMutation(internal.replays.allow, mine);
+    if (no) return no;
+    const audioId = await ctx.storage.store(new Blob([audio], { type }));
+    const answer = await ctx.runMutation(internal.replays.keep, { ...mine, audioId });
+    if (answer) await ctx.storage.delete(audioId);
+    return answer ?? "saved";
   },
 });
 
-/** Add your own voice to a replay. Only people who called the race can. */
-export const saveRecording = mutation({
-  args: { raceId: v.id("races"), casterId: v.string(), audioId: v.id("_storage"), offsetMs: v.number() },
-  handler: async (ctx, { raceId, casterId, audioId, offsetMs }) => {
-    const file = await ctx.db.system.get("_storage", audioId);
-    const called = (await raceCalls(ctx, raceId)).some((c) => c.casterId === casterId && c.source === "voice");
-    const old = await ctx.db.query("recordings").withIndex("by_race", (q) => q.eq("raceId", raceId).eq("casterId", casterId)).unique();
-    // A second press of save sends the same file again, and deleting it would silence the replay.
-    if (old?.audioId === audioId) return true;
-    const inRace = Math.abs(offsetMs) <= RACE_OVER_MS;
-    if (!file || !called || old || !inRace || file.size > MAX_RECORDING_BYTES || !file.contentType?.startsWith("audio/")) {
-      if (file) await ctx.storage.delete(audioId);
-      return old !== null;
-    }
-    await ctx.db.insert("recordings", { raceId, casterId, casterName: casterName(casterId), audioId, offsetMs: Math.round(offsetMs) });
-    return true;
+export const allow = internalMutation({
+  args: take,
+  handler: async (ctx, mine): Promise<Answer | null> => {
+    const no = await objection(ctx, mine);
+    if (no) return no;
+    const caster = await limiter.limit(ctx, "recording", { key: mine.casterId });
+    return caster.ok && (await limiter.limit(ctx, "recordingSite")).ok ? null : "refused";
+  },
+});
+
+export const keep = internalMutation({
+  args: { ...take, audioId: v.id("_storage") },
+  handler: async (ctx, { audioId, ...mine }): Promise<Answer | null> => {
+    // Two presses at once both get past allow(), and only one may stay.
+    const no = await objection(ctx, mine);
+    if (no) return no;
+    await ctx.db.insert("recordings", { ...mine, offsetMs: Math.round(mine.offsetMs), casterName: casterName(mine.casterId), audioId });
+    return null;
   },
 });

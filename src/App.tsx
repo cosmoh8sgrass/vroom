@@ -4,13 +4,17 @@ import { api } from "../convex/_generated/api";
 import { casterId } from "./lib/caster";
 import { useServerClock } from "./lib/clock";
 import { go, usePath } from "./lib/route";
-import { Button, Logo } from "./ui/bits";
+import { Button, Logo, Offline } from "./ui/bits";
 import { Museum } from "./ui/Museum";
 import { Replay } from "./ui/Replay";
 import { Track } from "./ui/Track";
 
 export default function App() {
   useServerClock();
+  return <><Page /><Offline /></>;
+}
+
+function Page() {
   const path = usePath();
   const [, page, id] = path.split("/");
   if (page === "r" && id) return <Track key={id} code={id.toUpperCase()} />;

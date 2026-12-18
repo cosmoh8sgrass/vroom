@@ -1,4 +1,3 @@
-import { serverNow } from "../lib/clock";
 import { RATE } from "./segmenter";
 
 // Speech goes straight from this browser to AssemblyAI with a short-lived pass
@@ -14,10 +13,10 @@ const KEYTERMS = [
 /** Swap the pass this long before it runs out, so no phrase ever waits for a new one. */
 const RENEW_MS = 60_000;
 
-export type Pass = { status: "ok"; token: string; expiresAt: number } | { status: "busy" | "off" };
+export type Pass = { status: "ok"; token: string; lastsMs: number } | { status: "busy" | "spent" | "off" };
 
 export class MicUnavailable extends Error {
-  constructor(readonly reason: "busy" | "off") {
+  constructor(readonly reason: "busy" | "spent" | "off") {
     super(`Microphone calls are ${reason}`);
   }
 }
@@ -42,15 +41,24 @@ export function wav(pcm: Int16Array): Blob {
 
 export class Transcriber {
   private pass: Promise<Pass> | null = null;
+  /** On this page's own stopwatch, which no wrong computer clock can upset. */
+  private endsAt = 0;
   private renewing = false;
 
   constructor(private readonly getPass: () => Promise<Pass>) {}
 
+  private async ask(): Promise<Pass> {
+    const next = await this.getPass();
+    if (next.status === "ok") this.endsAt = performance.now() + next.lastsMs;
+    return next;
+  }
+
   /** Ask for the pass before the first word, so nobody waits for it. */
   async ready(): Promise<string> {
     const current = this.pass ? await this.pass.catch(() => null) : null;
-    if (!current || current.status !== "ok" || current.expiresAt < serverNow()) this.pass = this.getPass();
-    else if (current.expiresAt < serverNow() + RENEW_MS) this.renew();
+    const left = this.endsAt - performance.now();
+    if (current?.status !== "ok" || left < 0) this.pass = this.ask();
+    else if (left < RENEW_MS) this.renew();
     const pass = await this.pass!;
     if (pass.status !== "ok") {
       this.pass = null;
@@ -62,7 +70,7 @@ export class Transcriber {
   private renew(): void {
     if (this.renewing) return;
     this.renewing = true;
-    this.getPass()
+    this.ask()
       .then((next) => { if (next.status === "ok") this.pass = Promise.resolve(next); })
       .catch(() => undefined)
       .finally(() => { this.renewing = false; });
@@ -77,7 +85,7 @@ export class Transcriber {
       form.append("audio", wav(pcm), "phrase.wav");
       const response = await fetch(URL, { method: "POST", headers: { Authorization: token, "X-AAI-Model": "universal-3-6-pro" }, body: form, signal });
       if (response.ok) return ((await response.json()) as { text?: string }).text?.trim() ?? "";
-      // A pass can run out early if this computer's clock is wrong.
+      // This laptop may have slept, and the stopwatch with it.
       if (response.status === 401 && attempt === 0) {
         this.pass = null;
         continue;
@@ -86,3 +94,7 @@ export class Transcriber {
     }
   }
 }
+
+let shared: Transcriber | undefined;
+/** One per tab, so moving to another track doesn't use up another pass. */
+export const transcriber = (getPass: () => Promise<Pass>): Transcriber => (shared ??= new Transcriber(getPass));

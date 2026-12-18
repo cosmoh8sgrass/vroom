@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { THINGS } from "../shared/things";
 import { internal } from "./_generated/api";
 import { env, internalAction, internalMutation, internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { limiter } from "./limits";
+import { limiter, placeOf } from "./limits";
 
 /** A drawing cut off by a restart never reports back, so after this long it counts as failed. */
 const RETRY_AFTER_MS = 10 * 60 * 1000;
@@ -22,12 +22,14 @@ export async function ensureThing(ctx: MutationCtx, word: string, casterId: stri
   // Check first, then spend: a blocked caster shouldn't use up the site's budget.
   const mine = await limiter.limit(ctx, "picture", { key: casterId });
   if (!mine.ok) return;
+  const place = await placeOf(ctx);
+  if (place && !(await limiter.limit(ctx, "picturePlace", { key: place })).ok) return;
   const site = await limiter.limit(ctx, "pictureSite");
   if (!site.ok) return;
   const attempts = (row?.attempts ?? 0) + 1;
   if (row) await ctx.db.patch("things", row._id, { status: "drawing", attempts, lastAttemptAt: now });
   else await ctx.db.insert("things", { word, status: "drawing", firstCaster: name, count: 1, attempts, lastAttemptAt: now });
-  await ctx.scheduler.runAfter(0, internal.things.draw, { word, attempt: attempts });
+  await ctx.scheduler.runAfter(0, internal.things.draw, { word, askedAt: now });
 }
 
 export async function picturesFor(ctx: QueryCtx, words: string[]) {
@@ -43,8 +45,8 @@ interface Prediction { id?: string; status?: string; output?: string | string[] 
 
 /** Draw one thing with FLUX Schnell through Treg. Usually takes about a second. */
 export const draw = internalAction({
-  args: { word: v.string(), attempt: v.number() },
-  handler: async (ctx, { word, attempt }) => {
+  args: { word: v.string(), askedAt: v.number() },
+  handler: async (ctx, { word, askedAt }) => {
     try {
       const token = env.TREG_TOKEN;
       if (!token || !THINGS.has(word)) throw new Error("not drawable");
@@ -54,7 +56,8 @@ export const draw = internalAction({
         `whole object visible and centred, side view, isolated on a plain pure white background, no text, no shadow`;
       const submit = await fetch("https://treg.to/call/replicate.image-gen.flux-schnell", {
         method: "POST",
-        headers: { ...headers, Prefer: "wait=10", "Idempotency-Key": `called-it-${word.replace(/[^a-z]+/g, "-")}-${attempt}` },
+        // Treg answers a repeated key from memory, and by then the picture's link is dead. So every ask has its own.
+        headers: { ...headers, Prefer: "wait=10", "Idempotency-Key": `called-it-${word.replace(/[^a-z]+/g, "-")}-${askedAt}` },
         body: JSON.stringify({ input: { prompt, num_outputs: 1, aspect_ratio: "1:1", output_format: "webp" } }),
       });
       if (!submit.ok) throw new Error(`Treg said ${submit.status}: ${(await submit.text()).slice(0, 200)}`);
@@ -114,9 +117,10 @@ export const prepare = internalMutation({
       const onItsWay = row?.status === "drawing" && Date.now() - row.lastAttemptAt <= RETRY_AFTER_MS;
       if (row?.status === "ready" || onItsWay) continue;
       const attempts = (row?.attempts ?? 0) + 1;
-      if (row) await ctx.db.patch("things", row._id, { status: "drawing", attempts, lastAttemptAt: Date.now() });
-      else await ctx.db.insert("things", { word, status: "drawing", firstCaster: "The house", count: 0, attempts, lastAttemptAt: Date.now() });
-      await ctx.scheduler.runAfter(started * 700, internal.things.draw, { word, attempt: attempts });
+      const askedAt = Date.now();
+      if (row) await ctx.db.patch("things", row._id, { status: "drawing", attempts, lastAttemptAt: askedAt });
+      else await ctx.db.insert("things", { word, status: "drawing", firstCaster: "The house", count: 0, attempts, lastAttemptAt: askedAt });
+      await ctx.scheduler.runAfter(started * 700, internal.things.draw, { word, askedAt });
       started++;
     }
     return started;

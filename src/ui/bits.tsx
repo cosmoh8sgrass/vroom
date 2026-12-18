@@ -1,4 +1,5 @@
-import { useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import { useConvexConnectionState } from "convex/react";
+import { useEffect, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { RACERS } from "../../shared/cast";
 import { sound } from "../audio/sound";
 import { go } from "../lib/route";
@@ -99,6 +100,23 @@ export function SoundButton() {
       <SoundIcon on={sound.on} />
       {waiting && <span className="max-sm:hidden short:hidden">Tap for sound</span>}
     </Button>
+  );
+}
+
+/** Calls wait in a queue while the connection is down, so without this everything would look fine. */
+export function Offline() {
+  const { isWebSocketConnected, hasEverConnected } = useConvexConnectionState();
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    if (isWebSocketConnected) return;
+    const timer = setTimeout(() => setLong(true), 2500);
+    return () => { clearTimeout(timer); setLong(false); };
+  }, [isWebSocketConnected]);
+  if (isWebSocketConnected || !long) return null;
+  return (
+    <p className="sticker-sm fixed inset-x-0 top-20 z-50 mx-auto w-fit rounded-full bg-tomato px-5 py-2.5 font-bold text-milk short:top-14" role="status">
+      {hasEverConnected ? "Lost the track. Getting back on…" : "Can't reach the track yet. Still trying…"}
+    </p>
   );
 }
 

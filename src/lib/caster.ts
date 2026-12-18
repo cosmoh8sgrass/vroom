@@ -1,12 +1,14 @@
+import { recall, remember } from "./storage";
+
 // There is no login. This browser makes up a secret id, and the server turns
 // it into a silly name. The id itself is never shown to anybody else.
 const KEY = "called-it:caster";
 
 function load(): string {
-  const saved = localStorage.getItem(KEY);
+  const saved = recall(KEY);
   if (saved) return saved;
   const fresh = crypto.randomUUID();
-  localStorage.setItem(KEY, fresh);
+  remember(KEY, fresh);
   return fresh;
 }
 

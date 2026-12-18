@@ -1,7 +1,7 @@
 import { Resampler, Segmenter } from "./segmenter";
-import { MicUnavailable, Transcriber, type Pass } from "./transcribe";
+import { MicUnavailable, type Transcriber } from "./transcribe";
 
-export type MicState = "off" | "asking" | "live" | "blocked" | "missing" | "busy" | "unavailable";
+export type MicState = "off" | "asking" | "live" | "blocked" | "missing" | "busy" | "spent" | "unavailable";
 
 export interface Heard {
   text: string;
@@ -23,9 +23,10 @@ const WORKLET = `registerProcessor("tap", class extends AudioWorkletProcessor {
   process([input]) { if (input[0]) this.port.postMessage(input[0].slice(0)); return true; }
 });`;
 
+const problem = (error: unknown): MicState => (error instanceof MicUnavailable && error.reason !== "off" ? error.reason : "unavailable");
+
 export class Mic {
   state: MicState = "off";
-  private transcriber: Transcriber;
   private stream: MediaStream | null = null;
   private context: AudioContext | null = null;
   private segmenter = new Segmenter();
@@ -35,9 +36,7 @@ export class Mic {
   private recorder: MediaRecorder | null = null;
   private starting = 0;
 
-  constructor(getPass: () => Promise<Pass>, private readonly on: Listeners) {
-    this.transcriber = new Transcriber(getPass);
-  }
+  constructor(private readonly transcriber: Transcriber, private readonly on: Listeners) {}
 
   get level(): number {
     return this.state === "live" ? this.segmenter.level : 0;
@@ -52,9 +51,6 @@ export class Mic {
     if (this.state === "live" || this.state === "asking") return;
     const turn = ++this.starting;
     this.set("asking");
-    // The pass and the permission box can happen together.
-    const pass = this.transcriber.ready();
-    pass.catch(() => undefined);
     let stream: MediaStream;
     try {
       if (!navigator.mediaDevices) throw new DOMException("No microphone here", "NotFoundError");
@@ -63,23 +59,25 @@ export class Mic {
       if (turn === this.starting) this.set(error instanceof DOMException && error.name === "NotAllowedError" ? "blocked" : "missing");
       return;
     }
-    const drop = () => stream.getTracks().forEach((t) => t.stop());
+    const context = new AudioContext();
     try {
-      await pass;
+      const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+      // The pass comes after the permission box, or everyone who says no would use one up.
+      await Promise.all([this.transcriber.ready(), context.audioWorklet.addModule(url)]);
+      URL.revokeObjectURL(url);
+      // Safari can hand back a paused one after all that waiting, and it would never hear a thing.
+      if (context.state !== "running") await Promise.race([context.resume(), new Promise((done) => setTimeout(done, 1500))]);
+      if (context.state !== "running") throw new Error("The microphone never started");
     } catch (error) {
-      drop();
-      if (turn === this.starting) this.set(error instanceof MicUnavailable && error.reason === "busy" ? "busy" : "unavailable");
+      stream.getTracks().forEach((t) => t.stop());
+      void context.close();
+      if (turn === this.starting) this.set(problem(error));
       return;
     }
-    if (turn !== this.starting) return drop();
-
-    const context = new AudioContext();
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
-    await context.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
-    if (turn !== this.starting) {
-      drop();
+    if (turn !== this.starting || document.hidden) {
+      stream.getTracks().forEach((t) => t.stop());
       void context.close();
+      if (turn === this.starting) this.set("off");
       return;
     }
     const resampler = new Resampler(context.sampleRate);
@@ -91,8 +89,6 @@ export class Mic {
     this.segmenter = new Segmenter();
     this.stream = stream;
     this.context = context;
-    // Safari can hand back a paused one after all that waiting.
-    void context.resume();
     // A phone call or a locked screen pauses it for good. Better off than "on air" and deaf.
     context.onstatechange = () => { if (this.context === context && context.state !== "running") this.stop(); };
     stream.getAudioTracks()[0]?.addEventListener("ended", () => this.stop());
@@ -152,7 +148,7 @@ export class Mic {
     } catch (error) {
       if (error instanceof MicUnavailable) {
         this.stop();
-        this.set(error.reason === "busy" ? "busy" : "unavailable");
+        this.set(problem(error));
       } else this.on.trouble(error);
     } finally {
       this.pending--;

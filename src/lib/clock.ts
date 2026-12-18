@@ -1,5 +1,5 @@
 import { useMutation } from "convex/react";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { api } from "../../convex/_generated/api";
 
 // Races start at a moment on the server's clock, and people's computers are
@@ -8,6 +8,11 @@ let offset = 0;
 let best = Infinity;
 
 export const serverNow = (): number => Date.now() + offset;
+
+const waiting = new Set<() => void>();
+const wait = (tell: () => void) => { waiting.add(tell); return () => waiting.delete(tell); };
+/** False until the server has told us the time once. A race drawn before that could be minutes out. */
+export const useClockSet = (): boolean => useSyncExternalStore(wait, () => best < Infinity);
 
 export function useServerClock(): void {
   const clock = useMutation(api.rooms.clock);
@@ -23,6 +28,7 @@ export function useServerClock(): void {
         if (back - sent < best) {
           best = back - sent;
           offset = server - (sent + back) / 2;
+          for (const tell of waiting) tell();
         }
       }
     };

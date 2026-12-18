@@ -1,5 +1,6 @@
-import { useQuery } from "convex/react";
-import { useCallback } from "react";
+import { useConvex } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { RACERS } from "../../shared/cast";
 import { BODIES } from "../race/racers";
@@ -9,7 +10,10 @@ import { Link, Logo } from "./bits";
 const FACTS = [["races", "Races"], ["wins", "Wins"], ["falls", "Falls"], ["naps", "Naps"], ["abductions", "Abductions"], ["thingsEaten", "Things eaten"]] as const;
 
 export function Museum() {
-  const data = useQuery(api.things.museum, {});
+  const convex = useConvex();
+  const [data, setData] = useState<FunctionReturnType<typeof api.things.museum>>();
+  // Fetched once. Live, it would send the whole wall again for every call anyone makes anywhere.
+  useEffect(() => { void convex.query(api.things.museum, {}).then(setData); }, [convex]);
   return (
     <main className="min-h-full bg-plum pb-20">
       <header className="flex items-center justify-between gap-4 bg-sun p-4 pb-5">

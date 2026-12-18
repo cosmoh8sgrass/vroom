@@ -13,7 +13,8 @@ import { casterName, cleanText, MAX_CALL_LENGTH } from "./text";
 import { ensureThing, picturesFor } from "./things";
 
 export const COUNTDOWN_MS = 4200;
-const MAX_CALLS_PER_RACE = 120;
+/** Everyone watching gets the whole list again with each call, so it can't grow for ever. */
+const MAX_CALLS_PER_RACE = 200;
 /** How far back a call may claim to have been made. Speech takes a moment to arrive. */
 const MAX_LATE_MS = 2500;
 export const RACE_OVER_MS = (MAX_TICK / TICKS_PER_SECOND) * 1000;
@@ -96,6 +97,17 @@ export const watch = query({
   },
 });
 
+/** Somebody opened a link whose last race has been swept away. False if there was never such a track. */
+export const wake = mutation({
+  args: { code: v.string() },
+  handler: async (ctx, { code }) => {
+    const room = await ctx.db.query("rooms").withIndex("by_code", (q) => q.eq("code", code)).unique();
+    if (!room) return false;
+    if (!room.raceId) await startRace(ctx, room._id, room.raceNumber + 1);
+    return true;
+  },
+});
+
 /** Any browser in the room may ask for the next race. Only the first one counts. */
 export const nextRace = mutation({
   args: { code: v.string(), after: v.number() },
@@ -125,7 +137,7 @@ export const call = mutation({
     const race = await ctx.db.get("races", args.raceId);
     const raceNow = race ? Date.now() - race.startsAt : 0;
     if (!race || race.result || raceNow > RACE_OVER_MS) return { status: "over" as const };
-    if (race.callCount >= MAX_CALLS_PER_RACE) return { status: "limited" as const };
+    if (race.callCount >= MAX_CALLS_PER_RACE) return { status: "full" as const };
 
     const text = cleanText(args.text);
     const earlier = await ctx.db.query("calls").withIndex("by_race", (q) => q.eq("raceId", race._id)).order("desc").first();
@@ -199,7 +211,7 @@ export const finish = mutation({
   },
 });
 
-/** Races nobody called are only kept for a day. */
+/** Races nobody called are only kept for a day. Tracks stay, because somebody may have shared the link. */
 export const sweep = internalMutation({
   args: {},
   handler: async (ctx) => {
@@ -209,7 +221,7 @@ export const sweep = internalMutation({
       .take(500);
     for (const race of old) {
       const room = await ctx.db.get("rooms", race.roomId);
-      if (room?.raceId === race._id) await ctx.db.delete("rooms", room._id);
+      if (room?.raceId === race._id) await ctx.db.patch("rooms", room._id, { raceId: undefined });
       await ctx.db.delete("races", race._id);
     }
     if (old.length === 500) await ctx.scheduler.runAfter(0, internal.rooms.sweep, {});

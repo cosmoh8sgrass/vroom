@@ -32,7 +32,6 @@ export default defineSchema({
     recapId: v.optional(v.id("_storage")),
     recapText: v.optional(v.string()),
   })
-    .index("by_room", ["roomId", "number"])
     .index("by_call_count", ["callCount"]),
 
   /** Something a person said, and what it did. */

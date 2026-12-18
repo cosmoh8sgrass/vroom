@@ -118,6 +118,14 @@ describe("calling the race", () => {
     goTo(race, 15_000);
     expect((await say(t, race, "Kevin falls over")).status).toBe("ok");
   });
+
+  test("a full race says so instead of blaming the caster", async () => {
+    const t = setup();
+    const { race } = await openRoom(t);
+    await t.run(async (ctx) => await ctx.db.patch("races", race.id, { callCount: 200 }));
+    goTo(race, 5000);
+    expect((await say(t, race, "Kevin falls over")).status).toBe("full");
+  });
 });
 
 describe("when a call happened", () => {
@@ -236,8 +244,7 @@ test("a browser's secret id never comes back out", async () => {
   const { code, race } = await openRoom(t);
   goTo(race, 5000);
   const called = await say(t, race, "Kevin is hit by a piano");
-  const audioId = await t.run(async (ctx) => await ctx.storage.store(new Blob(["la la"], { type: "audio/webm" })));
-  const saved = await t.mutation(api.replays.saveRecording, { raceId: race.id, casterId: ANNA, audioId, offsetMs: 0 });
+  const saved = await t.action(api.replays.share, { raceId: race.id, casterId: ANNA, audio: new ArrayBuffer(8), type: "audio/webm", offsetMs: 0 });
   const imageId = await t.run(async (ctx) => await ctx.storage.store(new Blob(["piano"], { type: "image/webp" })));
   await t.mutation(internal.things.drawn, { word: "piano", imageId });
   goTo(race, RACE_SURELY_OVER_MS);
@@ -264,6 +271,28 @@ test("without API keys the game still plays and nothing outside is contacted", a
   expect(seen.recapText).not.toBeNull();
   expect(seen.pictures).toEqual([{ word: "banana", status: "failed", url: null }]);
   expect(network).not.toHaveBeenCalled();
+});
+
+test("a link still opens after its last race was swept away", async () => {
+  const t = setup();
+  const { code, race } = await openRoom(t);
+  goTo(race, 5000);
+  await say(t, race, "Kevin falls over");
+  goTo(race, RACE_SURELY_OVER_MS);
+  // Somebody's tab starts one more race, and nobody calls it.
+  await t.mutation(api.rooms.nextRace, { code, after: 1 });
+  vi.setSystemTime(Date.now() + DAY_MS + 60_000);
+  await t.mutation(internal.rooms.sweep, {});
+
+  expect(await t.mutation(api.rooms.wake, { code })).toBe(true);
+  expect(await watch(t, code)).toMatchObject({ number: 3, calls: [], result: null });
+  // A second visitor joins that race and doesn't start another.
+  expect(await t.mutation(api.rooms.wake, { code })).toBe(true);
+  expect((await watch(t, code)).number).toBe(3);
+  expect(await t.mutation(api.rooms.wake, { code: "ZZZZZ" })).toBe(false);
+  expect(await t.query(api.replays.get, { raceId: race.id })).toBeNull();
+  await t.mutation(api.rooms.finish, { raceId: race.id });
+  expect((await t.query(api.replays.get, { raceId: race.id }))?.race.calls).toHaveLength(1);
 });
 
 test("the nightly sweep only takes old races nobody called", async () => {

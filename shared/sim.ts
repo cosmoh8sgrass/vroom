@@ -141,7 +141,8 @@ export class RaceSim {
    * another machine a moment ago) rewinds the race and replays it.
    */
   setCalls(calls: TimedCall[]): void {
-    const sorted = [...calls].sort((a, b) => a.atMs - b.atMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    // Calls made before the gun all land on it, and the sort leaves those in the order they were made.
+    const sorted = [...calls].sort((a, b) => a.atMs - b.atMs);
     const done = this.calls.slice(0, this.nextCall);
     const samePast = done.every((c, i) => sorted[i]?.id === c.id && sorted[i]?.atMs === c.atMs);
     const late = sorted[this.nextCall] !== undefined && tickOf(sorted[this.nextCall]) < this.state.tick;
