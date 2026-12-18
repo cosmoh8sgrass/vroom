@@ -58,8 +58,8 @@ describe("the race", () => {
   test("'the leader' and 'last place' mean whoever that is at that moment", () => {
     const before = standings(at(new RaceSim(9), 12));
     const tripped = at(new RaceSim(9, [{ id: "a", atMs: 12_000, events: [{ effect: "trip", who: LEADER }, { effect: "sleep", who: LAST }] }]), 12.2);
-    expect(tripped.racers[before[0]!]!.move?.id).toBe("trip");
-    expect(tripped.racers[before[5]!]!.move?.id).toBe("sleep");
+    expect(tripped.racers[before[0]].move?.id).toBe("trip");
+    expect(tripped.racers[before[5]].move?.id).toBe("sleep");
   });
 
   test("'Kevin wins' really puts Kevin in front", () => {
