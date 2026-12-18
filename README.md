@@ -20,6 +20,10 @@ No login and nothing to install. No microphone? Type it instead.
 
 If nobody is talking, a house commentator calls the race, so it is never quiet.
 
+| On a phone | At the end |
+|---|---|
+| <img src="docs/phone.png" alt="The race on a phone, with a crab being lifted into a UFO" width="260"> | <img src="docs/podium.png" alt="Kevin on the top step, with a one line summary of what happened to everybody" width="560"> |
+
 ## How it works
 
 **The race is never sent over the network.** It is worked out from a seed and a list of calls, each with the
