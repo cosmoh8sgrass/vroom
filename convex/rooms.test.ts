@@ -1,0 +1,281 @@
+import { describe, expect, test, vi } from "vitest";
+import { RACERS } from "../shared/cast";
+import { allCalls } from "../shared/house";
+import { RaceSim, TICKS_PER_SECOND, type TimedCall } from "../shared/sim";
+import { api, internal } from "./_generated/api";
+import { ANNA, BEN, goTo, network, NOW, openRoom, RACE_SURELY_OVER_MS, say, settle, setup, watch, type T } from "./test.setup";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Replay a race the way a browser does, from nothing but what watch() gave it. */
+function replay(race: { seed: number; calls: { id: string; atMs: number; events: unknown }[] }) {
+  return new RaceSim(race.seed, allCalls(race.seed, race.calls as unknown as TimedCall[])).runToFinish();
+}
+
+describe("opening a track", () => {
+  test("gives a link that works and a race that hasn't started yet", async () => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    expect(code).toMatch(/^[A-Z]{5}$/);
+    expect(race).toMatchObject({ number: 1, calls: [], result: null });
+    expect(race.startsAt).toBeGreaterThan(NOW + 2000);
+    expect(race.startsAt).toBeLessThan(NOW + 10_000);
+  });
+
+  test("a link nobody made shows nothing", async () => {
+    expect(await setup().query(api.rooms.watch, { code: "ZZZZZ" })).toBeNull();
+  });
+
+  test("a browser stuck in a loop can't use up everyone else's tracks", async () => {
+    const t = setup();
+    const answers: string[] = [];
+    for (let i = 0; i < 130; i++) answers.push((await t.mutation(api.rooms.create, { casterId: ANNA })).status);
+    expect(answers).toContain("limited");
+    expect((await t.mutation(api.rooms.create, { casterId: BEN })).status).toBe("ok");
+  });
+});
+
+describe("calling the race", () => {
+  test("what somebody says becomes something that happens, for everyone watching", async () => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    goTo(race, 5000);
+    const answer = await say(t, race, "Moose slips on a banana", { heardMs: 130.4 });
+    expect(answer.status).toBe("ok");
+    const seen = await watch(t, code);
+    expect(seen.calls).toEqual([
+      {
+        id: expect.any(String),
+        casterName: expect.stringMatching(/^\w+ \w+$/),
+        text: "Moose slips on a banana",
+        source: "voice",
+        atMs: 5000,
+        events: [{ effect: "tripOver", who: 0, thing: "banana" }],
+        improvised: false,
+        heardMs: 130,
+      },
+    ]);
+    expect(replay(seen).moments).toContainEqual(expect.objectContaining({ type: "tripOver", who: 0, thing: "banana" }));
+  });
+
+  test("'he' means whoever the last call was about", async () => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    goTo(race, 5000);
+    await say(t, race, "Kevin trips");
+    goTo(race, 8000);
+    await say(t, race, "he falls asleep", { casterId: BEN });
+    expect((await watch(t, code)).calls[1]?.events).toEqual([{ effect: "sleep", who: 5 }]);
+  });
+
+  test("a sentence about nothing is turned away and not kept", async () => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    goTo(race, 5000);
+    expect(await say(t, race, "good evening and welcome")).toEqual({ status: "nothing", text: "good evening and welcome" });
+    expect((await watch(t, code)).calls).toEqual([]);
+  });
+
+  test("nothing can be called once the race has a result", async () => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    goTo(race, replay(race).tick * (1000 / TICKS_PER_SECOND));
+    await t.mutation(api.rooms.finish, { raceId: race.id });
+    expect((await watch(t, code)).result).not.toBeNull();
+    expect((await say(t, race, "Kevin falls asleep")).status).toBe("over");
+    expect((await watch(t, code)).calls).toEqual([]);
+  });
+
+  test("nothing can be called long after the start, even if no browser reported the result", async () => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    goTo(race, RACE_SURELY_OVER_MS);
+    expect((await say(t, race, "Kevin falls asleep", { atMs: 30_000 })).status).toBe("over");
+    expect((await watch(t, code)).calls).toEqual([]);
+  });
+
+  test("swear words and links never reach other people's screens", async () => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    goTo(race, 5000);
+    await say(t, race, "the fucking moose falls over https://example.com/spam");
+    // The same word with an invisible character in the middle looks identical on screen.
+    await say(t, race, "the fu\u200bcking moose falls over");
+    const texts = (await watch(t, code)).calls.map((c) => c.text);
+    expect(texts).toEqual(["the ****ing moose falls over", "the ****ing moose falls over"]);
+  });
+
+  test("one browser can only call so fast, and it doesn't slow anyone else down", async () => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    goTo(race, 5000);
+    const answers: string[] = [];
+    for (let i = 0; i < 20; i++) answers.push((await say(t, race, "Kevin falls over")).status);
+    expect(answers.filter((s) => s === "ok")).toHaveLength(15);
+    expect(answers.at(-1)).toBe("limited");
+    expect((await watch(t, code)).calls).toHaveLength(15);
+    expect((await say(t, race, "Kevin falls over", { casterId: BEN })).status).toBe("ok");
+    goTo(race, 15_000);
+    expect((await say(t, race, "Kevin falls over")).status).toBe("ok");
+  });
+});
+
+describe("when a call happened", () => {
+  const landsAt = async (raceMs: number, claimed: number) => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    goTo(race, raceMs);
+    expect((await say(t, race, "Kevin falls over", { atMs: claimed })).status).toBe("ok");
+    return (await watch(t, code)).calls[0].atMs;
+  };
+
+  test("speech that took a moment to arrive keeps its own time", async () => {
+    expect(await landsAt(20_000, 18_900)).toBe(18_900);
+  });
+  test("a browser can't rewrite the start of the race", async () => {
+    expect(await landsAt(20_000, 0)).toBe(17_500);
+  });
+  test("a browser can't book something for later", async () => {
+    expect(await landsAt(20_000, 45_000)).toBeLessThanOrEqual(20_200);
+  });
+  test("a call during the countdown happens at the gun", async () => {
+    expect(await landsAt(-3000, -3000)).toBe(0);
+  });
+  test("a time that isn't a number can't freeze the race for everyone", async () => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    goTo(race, 20_000);
+    await say(t, race, "Kevin falls over", { atMs: NaN });
+    await say(t, race, "Crab falls asleep", { casterId: BEN, atMs: 20_000 });
+    const seen = await watch(t, code);
+    expect(replay(seen).moments).toContainEqual(expect.objectContaining({ type: "sleep", who: 4 }));
+    expect(seen.calls.map((c) => c.atMs)).toEqual([20_000, 20_000]);
+  });
+});
+
+describe("the result", () => {
+  /** One known seed, so the same racer wins every time the tests run. */
+  async function fixedRace(t: T) {
+    const { code, race } = await openRoom(t);
+    await t.run(async (ctx) => await ctx.db.patch("races", race.id, { seed: 7 }));
+    return { code, race: await watch(t, code) };
+  }
+
+  test("is refused while the race is still running", async () => {
+    const t = setup();
+    const { code, race } = await fixedRace(t);
+    const endMs = (replay(race).tick / TICKS_PER_SECOND) * 1000;
+    for (const raceMs of [-1000, 10_000, endMs - 1000]) {
+      goTo(race, raceMs);
+      await t.mutation(api.rooms.finish, { raceId: race.id });
+      expect((await watch(t, code)).result).toBeNull();
+    }
+  });
+
+  test("is what every browser saw, and what people said changes it", async () => {
+    const t = setup();
+    const { code, race } = await fixedRace(t);
+    const quietWinner = replay(race).finishers[0];
+    for (let raceMs = 4000; raceMs <= 32_000; raceMs += 3500) {
+      goTo(race, raceMs);
+      expect((await say(t, race, `${RACERS[quietWinner].name} falls asleep`)).status).toBe("ok");
+    }
+    const onScreen = replay(await watch(t, code));
+    goTo(race, RACE_SURELY_OVER_MS);
+    await t.mutation(api.rooms.finish, { raceId: race.id });
+    const { result, recapText } = await watch(t, code);
+    expect(result?.finishers).toEqual(onScreen.finishers.slice(0, 3));
+    expect(result?.endMs).toBe(Math.round((onScreen.tick / TICKS_PER_SECOND) * 1000));
+    expect(result?.finishers[0]).not.toBe(quietWinner);
+    expect(recapText).toContain("took a nap");
+  });
+
+  test("counts once towards the career totals however many browsers report it", async () => {
+    const t = setup();
+    const { race } = await fixedRace(t);
+    goTo(race, RACE_SURELY_OVER_MS);
+    for (let i = 0; i < 3; i++) await t.mutation(api.rooms.finish, { raceId: race.id });
+    const { careers } = await t.query(api.things.museum, {});
+    expect(careers.map((c) => c.races)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(careers.filter((c) => c.wins === 1).map((c) => c.racer)).toEqual([replay(race).finishers[0]]);
+  });
+});
+
+describe("the next race", () => {
+  test("can't be started while this one is running", async () => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    goTo(race, 10_000);
+    await t.mutation(api.rooms.nextRace, { code, after: 1 });
+    expect((await watch(t, code)).id).toBe(race.id);
+  });
+
+  test("starts once when two browsers ask for it", async () => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    goTo(race, RACE_SURELY_OVER_MS);
+    await t.mutation(api.rooms.finish, { raceId: race.id });
+    await t.mutation(api.rooms.nextRace, { code, after: 1 });
+    const second = await watch(t, code);
+    await t.mutation(api.rooms.nextRace, { code, after: 1 });
+    expect(second).toMatchObject({ number: 2, calls: [], result: null });
+    expect(second.startsAt).toBeGreaterThan(Date.now());
+    expect((await watch(t, code)).id).toBe(second.id);
+    // A tab that was asleep may still be asking about the first race after the second one is over.
+    goTo(second, RACE_SURELY_OVER_MS);
+    await t.mutation(api.rooms.finish, { raceId: second.id });
+    await t.mutation(api.rooms.nextRace, { code, after: 1 });
+    expect((await watch(t, code)).id).toBe(second.id);
+    expect(await t.run(async (ctx) => (await ctx.db.query("races").take(10)).length)).toBe(2);
+  });
+});
+
+test("a browser's secret id never comes back out", async () => {
+  const t = setup();
+  vi.stubEnv("TREG_TOKEN", "test");
+  const { code, race } = await openRoom(t);
+  goTo(race, 5000);
+  const called = await say(t, race, "Kevin is hit by a piano");
+  const audioId = await t.run(async (ctx) => await ctx.storage.store(new Blob(["la la"], { type: "audio/webm" })));
+  const saved = await t.mutation(api.replays.saveRecording, { raceId: race.id, casterId: ANNA, audioId, offsetMs: 0 });
+  const imageId = await t.run(async (ctx) => await ctx.storage.store(new Blob(["piano"], { type: "image/webp" })));
+  await t.mutation(internal.things.drawn, { word: "piano", imageId });
+  goTo(race, RACE_SURELY_OVER_MS);
+  await t.mutation(api.rooms.finish, { raceId: race.id });
+
+  const live = await watch(t, code);
+  const old = await t.query(api.replays.get, { raceId: race.id });
+  const museum = await t.query(api.things.museum, {});
+  expect([live.calls.length, old?.recordings.length, museum.things.length]).toEqual([1, 1, 1]);
+  expect(JSON.stringify({ called, saved, live, old, museum })).not.toContain(ANNA);
+});
+
+test("without API keys the game still plays and nothing outside is contacted", async () => {
+  const t = setup();
+  const { code, race } = await openRoom(t);
+  goTo(race, 5000);
+  expect((await say(t, race, "Moose slips on a banana")).status).toBe("ok");
+  expect(await t.action(api.voice.micToken, { casterId: ANNA })).toEqual({ status: "off" });
+  goTo(race, RACE_SURELY_OVER_MS);
+  await t.mutation(api.rooms.finish, { raceId: race.id });
+  await settle(t);
+  const seen = await watch(t, code);
+  expect(seen.result).not.toBeNull();
+  expect(seen.recapText).not.toBeNull();
+  expect(seen.pictures).toEqual([{ word: "banana", status: "failed", url: null }]);
+  expect(network).not.toHaveBeenCalled();
+});
+
+test("the nightly sweep only takes old races nobody called", async () => {
+  const t = setup();
+  const forgotten = await openRoom(t);
+  const called = await openRoom(t);
+  goTo(called.race, 5000);
+  await say(t, called.race, "Kevin falls over");
+  vi.setSystemTime(NOW + DAY_MS + 60_000);
+  const fresh = await openRoom(t);
+  await t.mutation(internal.rooms.sweep, {});
+  expect(await t.query(api.rooms.watch, { code: forgotten.code })).toBeNull();
+  expect((await watch(t, called.code)).calls).toHaveLength(1);
+  expect((await watch(t, fresh.code)).id).toBe(fresh.race.id);
+});

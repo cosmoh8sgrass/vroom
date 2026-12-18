@@ -16,10 +16,10 @@ export const COUNTDOWN_MS = 4200;
 const MAX_CALLS_PER_RACE = 120;
 /** How far back a call may claim to have been made. Speech takes a moment to arrive. */
 const MAX_LATE_MS = 2500;
-const RACE_OVER_MS = (MAX_TICK / TICKS_PER_SECOND) * 1000;
+export const RACE_OVER_MS = (MAX_TICK / TICKS_PER_SECOND) * 1000;
 const CODE_LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
 
-const casterIdOk = (id: string) => /^[a-z0-9-]{16,64}$/.test(id);
+export const casterIdOk = (id: string) => /^[a-z0-9-]{16,64}$/.test(id);
 
 async function startRace(ctx: MutationCtx, roomId: Id<"rooms">, number: number): Promise<Id<"races">> {
   const raceId = await ctx.db.insert("races", {
@@ -72,9 +72,11 @@ export const create = mutation({
   args: { casterId: v.string() },
   handler: async (ctx, { casterId }) => {
     if (!casterIdOk(casterId)) return { status: "limited" as const };
+    // Check first, then spend: a browser stuck in a loop shouldn't lock everyone else out.
     const mine = await limiter.limit(ctx, "createRoom", { key: casterId });
+    if (!mine.ok) return { status: "limited" as const };
     const site = await limiter.limit(ctx, "createRoomSite");
-    if (!mine.ok || !site.ok) return { status: "limited" as const };
+    if (!site.ok) return { status: "limited" as const };
     let code = "";
     do {
       code = Array.from({ length: 5 }, () => CODE_LETTERS[Math.floor(Math.random() * CODE_LETTERS.length)]).join("");
@@ -131,7 +133,9 @@ export const call = mutation({
     const parsed = parseCall(text, { lastRacer });
     if (parsed.events.length === 0) return { status: "nothing" as const, text };
 
-    const atMs = Math.round(Math.max(0, Math.min(raceNow + 150, Math.max(raceNow - MAX_LATE_MS, args.atMs))));
+    // NaN would slip through the clamp, and a race stops taking calls at the first one that has no time.
+    const claimed = Number.isFinite(args.atMs) ? args.atMs : raceNow;
+    const atMs = Math.round(Math.max(0, Math.min(raceNow + 150, Math.max(raceNow - MAX_LATE_MS, claimed))));
     const name = casterName(args.casterId);
     const callId = await ctx.db.insert("calls", {
       raceId: race._id,

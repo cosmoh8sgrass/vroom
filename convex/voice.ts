@@ -13,7 +13,7 @@ export const allowMic = internalMutation({
   handler: async (ctx, { casterId }) => {
     const mine = await limiter.limit(ctx, "micToken", { key: casterId });
     if (!mine.ok) return false;
-    return (await limiter.limit(ctx, "micTokenSite")).ok;
+    return (await limiter.limit(ctx, "micTokenSite")).ok && (await limiter.limit(ctx, "micTokenDay")).ok;
   },
 });
 

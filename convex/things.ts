@@ -4,6 +4,7 @@ import { internal } from "./_generated/api";
 import { env, internalAction, internalMutation, internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { limiter } from "./limits";
 
+/** A drawing cut off by a restart never reports back, so after this long it counts as failed. */
 const RETRY_AFTER_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
 
@@ -13,7 +14,7 @@ export async function ensureThing(ctx: MutationCtx, word: string, casterId: stri
   const now = Date.now();
   const row = await ctx.db.query("things").withIndex("by_word", (q) => q.eq("word", word)).unique();
   if (row) {
-    const retry = row.status === "failed" && row.attempts < MAX_ATTEMPTS && now - row.lastAttemptAt > RETRY_AFTER_MS;
+    const retry = row.status !== "ready" && row.attempts < MAX_ATTEMPTS && now - row.lastAttemptAt > RETRY_AFTER_MS;
     await ctx.db.patch("things", row._id, { count: row.count + 1 });
     if (!retry) return;
   }
@@ -110,7 +111,8 @@ export const prepare = internalMutation({
     for (const word of words) {
       if (!THINGS.has(word)) throw new Error(`"${word}" is not on the list`);
       const row = await ctx.db.query("things").withIndex("by_word", (q) => q.eq("word", word)).unique();
-      if (row && row.status !== "failed") continue;
+      const onItsWay = row?.status === "drawing" && Date.now() - row.lastAttemptAt <= RETRY_AFTER_MS;
+      if (row?.status === "ready" || onItsWay) continue;
       const attempts = (row?.attempts ?? 0) + 1;
       if (row) await ctx.db.patch("things", row._id, { status: "drawing", attempts, lastAttemptAt: Date.now() });
       else await ctx.db.insert("things", { word, status: "drawing", firstCaster: "The house", count: 0, attempts, lastAttemptAt: Date.now() });
