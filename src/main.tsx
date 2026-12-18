@@ -9,8 +9,8 @@ const convex = new ConvexReactClient(import.meta.env.VITE_CONVEX_URL as string);
 
 // Browsers only allow sound after a touch or a key press, so listen for the first one anywhere.
 const wake = () => sound.unlock();
-addEventListener("pointerdown", wake);
-addEventListener("keydown", wake);
+// A finger only counts once it lifts, a mouse as soon as it presses.
+for (const gesture of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) addEventListener(gesture, wake);
 
 // The canvas paints words into pictures, so the display font has to be there first.
 const font = document.fonts.load('20px "Dela Gothic One"').catch(() => []);

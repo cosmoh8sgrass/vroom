@@ -93,6 +93,8 @@ export class Mic {
     this.context = context;
     // Safari can hand back a paused one after all that waiting.
     void context.resume();
+    // A phone call or a locked screen pauses it for good. Better off than "on air" and deaf.
+    context.onstatechange = () => { if (this.context === context && context.state !== "running") this.stop(); };
     stream.getAudioTracks()[0]?.addEventListener("ended", () => this.stop());
     this.set("live");
   }
@@ -100,6 +102,8 @@ export class Mic {
   stop(): void {
     this.starting++;
     this.handle(this.segmenter.flush());
+    this.speaking = false;
+    this.tell();
     this.stopRecording();
     this.stream?.getTracks().forEach((t) => t.stop());
     void this.context?.close();

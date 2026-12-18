@@ -1,3 +1,4 @@
+import { serverNow } from "../lib/clock";
 import { RATE } from "./segmenter";
 
 // Speech goes straight from this browser to AssemblyAI with a short-lived pass
@@ -48,8 +49,8 @@ export class Transcriber {
   /** Ask for the pass before the first word, so nobody waits for it. */
   async ready(): Promise<string> {
     const current = this.pass ? await this.pass.catch(() => null) : null;
-    if (!current || current.status !== "ok" || current.expiresAt < Date.now()) this.pass = this.getPass();
-    else if (current.expiresAt < Date.now() + RENEW_MS) this.renew();
+    if (!current || current.status !== "ok" || current.expiresAt < serverNow()) this.pass = this.getPass();
+    else if (current.expiresAt < serverNow() + RENEW_MS) this.renew();
     const pass = await this.pass!;
     if (pass.status !== "ok") {
       this.pass = null;

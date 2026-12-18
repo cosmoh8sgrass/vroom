@@ -15,6 +15,7 @@ const PRE_ROLL = FRAMES(260);
 const SHORTEST = FRAMES(180);
 /** Somebody who never breathes still sees things happen. */
 const LONGEST = FRAMES(5000);
+const CALM = FRAMES(1500);
 
 export type VoiceEvent =
   | { type: "start" }
@@ -74,6 +75,7 @@ export class Segmenter {
     // The room's own noise: quick to follow a drop, slow to follow a rise.
     if (loud < this.floor) this.floor += (loud - this.floor) * 0.25;
     else if (!this.speaking) this.floor += (loud - this.floor) * 0.012;
+    else this.floor = Math.max(this.floor, this.calmest() * 0.8);
     this.floor = Math.max(0.0008, Math.min(0.03, this.floor));
 
     const open = loud > Math.max(0.011, this.floor * 3.4);
@@ -111,12 +113,20 @@ export class Segmenter {
     }
     if (this.quiet >= END) {
       const keep = this.frames.slice(-PRE_ROLL);
-      if (this.voiced >= SHORTEST) events.push({ type: "end" });
+      events.push({ type: "end" });
       this.reset();
       this.ring = keep;
       return;
     }
     if (this.frames.length >= LONGEST) this.cut(events);
+  }
+
+  /**
+   * The quietest moment of the last second and a half. Speech always has gaps
+   * in it, so if even this is loud, it is a fan or a crowd and not a person.
+   */
+  private calmest(): number {
+    return this.loudness.length < CALM ? 0 : Math.min(...this.loudness.slice(-CALM));
   }
 
   /** Split a long stretch at its quietest moment, so no word is cut in half. */

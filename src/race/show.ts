@@ -1,5 +1,5 @@
 import type { GameEvent } from "../../shared/effects";
-import { allCalls, HOUSE_LINES, type HouseCall } from "../../shared/house";
+import { allCalls, HOUSE_LINES, INTRO_LINE, WINNER_LINES, type HouseCall } from "../../shared/house";
 import { TICKS_PER_SECOND, type TimedCall } from "../../shared/sim";
 import { sfxForEffect, type SfxName } from "../audio/sfx";
 import { sound } from "../audio/sound";
@@ -57,6 +57,9 @@ const CAPTION_MS = 5200;
 const PODIUM_AFTER_MS = 1900;
 /** How long the podium waits for a third runner before it goes up without one. */
 const PODIUM_LATEST_MS = 5500;
+/** How long one of our spoken lines can still come back in through a microphone. */
+const ECHO_MS = 8000;
+const words = (text: string): string[] => text.toLowerCase().match(/[a-z']+/g) ?? [];
 const house = new Map<string, string>(HOUSE_LINES.map((l) => [l.key, l.text]));
 
 /** Runs one race on one canvas: live, or again as a replay. */
@@ -187,6 +190,22 @@ export class Show {
       if (this.race?.calls.some((c) => c.id === serverId)) this.pending = this.pending.filter((p) => p.id !== localId);
     } else this.pending = this.pending.filter((p) => p.id !== localId);
     this.refresh();
+  }
+
+  /**
+   * Did the mic just hear another device on this track read out one of our own
+   * lines? This page stays quiet while its mic is on, but a phone next to it doesn't.
+   */
+  isEcho(text: string): boolean {
+    const now = this.raceMs;
+    const spoken = this.timeline.flatMap((c) => (isHouse(c) && c.atMs <= now && now - c.atMs < ECHO_MS ? [house.get(c.key)!] : []));
+    if (now < ECHO_MS) spoken.push(INTRO_LINE.text);
+    if (this.podiumAt !== null) spoken.push(...WINNER_LINES.map((l) => l.text), ...(this.race?.recapText?.split(/(?<=[.!])\s+/) ?? []));
+    const heard = words(text);
+    return spoken.some((line) => {
+      const all = words(line);
+      return heard.length > 0 && heard.filter((w) => all.includes(w)).length >= Math.max(2, Math.max(heard.length, all.length) * 0.7);
+    });
   }
 
   isMine(id: string): boolean {

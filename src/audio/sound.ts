@@ -13,6 +13,7 @@ class Sound {
   private voices: GainNode | null = null;
   private clips = new Map<string, Promise<AudioBuffer>>();
   private talking = new Set<AudioBufferSourceNode>();
+  private takes = new Set<AudioBufferSourceNode>();
   private music = false;
   private micLive = false;
   private listeners = new Set<() => void>();
@@ -47,6 +48,12 @@ class Sound {
       if (this.music) this.sfx.startMusic();
     }
     if (this.context.state !== "running") void this.context.resume();
+  }
+
+  /** Unlocks, then waits until sound really runs. Gives up quickly: a silent replay beats none. */
+  async ready(): Promise<void> {
+    this.unlock();
+    if (!this.unlocked) await Promise.race([this.context!.resume(), new Promise((done) => setTimeout(done, 800))]).catch(() => undefined);
   }
 
   toggle(): void {
@@ -96,28 +103,44 @@ class Sound {
     if (this.unlocked) this.clip(url).catch(() => undefined);
   }
 
-  /** Speak a recorded line. Resolves with its length in seconds once it starts, or 0. */
-  async say(url: string, { skip = 0, interrupt = true } = {}): Promise<number> {
-    if (!this.unlocked || !this.on) return 0;
+  /** Speak one of our own lines, cutting off the one before. */
+  async say(url: string): Promise<void> {
+    if (!this.unlocked || !this.on) return;
+    const buffer = await this.clip(url).catch(() => null);
+    // A caster's own recording has the stage to itself.
+    if (!buffer || !this.unlocked || this.takes.size > 0) return;
+    this.hush();
+    this.start(buffer, 0, this.talking);
+  }
+
+  /** Play a caster's recording from `skip` seconds in, keeping time with the race while it loads. */
+  async playTake(url: string, skip: number): Promise<void> {
     const asked = performance.now();
     const buffer = await this.clip(url).catch(() => null);
-    if (!buffer || !this.unlocked) return 0;
-    const late = skip + (interrupt ? 0 : (performance.now() - asked) / 1000);
-    if (late >= buffer.duration) return 0;
-    if (interrupt) this.hush();
+    const from = skip + (performance.now() - asked) / 1000;
+    if (!buffer || !this.unlocked || from >= buffer.duration) return;
+    this.hush();
+    this.start(buffer, from, this.takes);
+  }
+
+  private start(buffer: AudioBuffer, from: number, group: Set<AudioBufferSourceNode>): void {
     const source = this.context!.createBufferSource();
     source.buffer = buffer;
     source.connect(this.voices!);
-    source.onended = () => this.talking.delete(source);
-    this.talking.add(source);
-    source.start(0, Math.max(0, late));
-    this.sfx!.duck(0.6, buffer.duration - late);
-    return buffer.duration - late;
+    source.onended = () => group.delete(source);
+    group.add(source);
+    source.start(0, from);
+    this.sfx!.duck(0.6, buffer.duration - from);
   }
 
   hush(): void {
     for (const source of this.talking) source.stop();
     this.talking.clear();
+  }
+
+  stopTakes(): void {
+    for (const source of this.takes) source.stop();
+    this.takes.clear();
   }
 }
 

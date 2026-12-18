@@ -34,7 +34,16 @@ describe("cutting speech into phrases", () => {
   });
 
   test("a key press or a cough is not a phrase", () => {
-    expect(kinds(listen(hiss(300), tone(80, 0.3), hiss(700)))).not.toContain("pause");
+    expect(kinds(listen(hiss(300), tone(80, 0.3), hiss(700)))).toBe("start end");
+  });
+
+  test("a loud room starts one phrase at most, and people are still heard over it", () => {
+    const room = listen(hiss(1000), hiss(20_000, 0.045));
+    expect(room.filter((e) => e.type === "pause").length).toBeLessThanOrEqual(1);
+    const events = listen(hiss(1000), hiss(6000, 0.045), tone(900, 0.25), hiss(800, 0.045));
+    const last = events.findLast((e) => e.type === "pause") as { audio: Int16Array; quietMs: number };
+    expect(kinds(events).endsWith("pause end")).toBe(true);
+    expect(last.audio.length / RATE).toBeLessThan(1.6);
   });
 
   test("a steady fan is not speech, and speech over it still is", () => {

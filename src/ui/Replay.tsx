@@ -39,14 +39,13 @@ export function Replay({ raceId }: { raceId: string }) {
       const url = r.url;
       sound.warm(url);
       const wait = r.offsetMs - (performance.now() - startedAt);
-      return [window.setTimeout(() => void sound.say(url, { skip: Math.max(0, -wait / 1000), interrupt: false }), Math.max(0, wait))];
+      return [window.setTimeout(() => void sound.playTake(url, Math.max(0, -wait / 1000)), Math.max(0, wait))];
     });
-    return () => { timers.forEach(clearTimeout); sound.hush(); };
+    return () => { timers.forEach(clearTimeout); sound.stopTakes(); sound.hush(); };
   }, [show, replay, startedAt]);
 
   const play = () => {
-    sound.unlock();
-    setStartedAt(performance.now() + LEAD_IN_MS);
+    void sound.ready().then(() => setStartedAt(performance.now() + LEAD_IN_MS));
   };
 
   return (
