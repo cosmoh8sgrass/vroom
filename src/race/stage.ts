@@ -38,6 +38,9 @@ export class Stage {
   private view: View = { w: 1, h: 1, cam: 0, ppu: 8, top: 1, bottom: 2, slant: 0, t: 0 };
   private units = 160;
   private dpr = 1;
+  private sharpest = 2;
+  /** Seconds of late frames lately. */
+  private late = 0;
   /** Positions one tick ago, to draw smoothly between ticks. */
   private before = RACERS.map(() => 0);
   /** Leftover distance after a rewind, which melts away instead of snapping. */
@@ -57,8 +60,17 @@ export class Stage {
     this.pen = new Pen(this.c);
   }
 
+  /** A phone that can't keep up gets fewer pixels, which is hard to see, instead of a race that stutters, which isn't. */
+  private keepUp(dt: number): void {
+    this.late = dt > 0.028 ? this.late + dt : Math.max(0, this.late - dt * 2);
+    if (this.late < 1.5 || this.dpr <= 1) return;
+    this.late = 0;
+    this.sharpest = Math.max(1, this.dpr * 0.7);
+    this.resize(this.view.w, this.view.h);
+  }
+
   resize(w: number, h: number): void {
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.dpr = Math.min(window.devicePixelRatio || 1, this.sharpest);
     this.canvas.width = Math.round(w * this.dpr);
     this.canvas.height = Math.round(h * this.dpr);
     const tall = h > w * 1.1;
@@ -117,6 +129,7 @@ export class Stage {
   }
 
   frame(raceMs: number, dt: number): void {
+    this.keepUp(dt);
     const { c, view: v } = this;
     v.t += dt;
     const exact = Math.max(0, (raceMs * TICKS_PER_SECOND) / 1000);

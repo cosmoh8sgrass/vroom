@@ -45,7 +45,7 @@ export function Desk({ mic, micState, talking, hint, onMic, onSend }: Props) {
       <div className="flex min-w-0 flex-1 flex-col gap-3 max-md:w-full">
         <div className={`text-milk max-md:text-center ${urgent ? "short:absolute short:bottom-full short:left-4 short:rounded-xl short:bg-ink short:px-3 short:py-1.5" : "short:hidden"}`}>
           <p className="short:hidden font-display text-[clamp(19px,2.1vw,27px)] leading-tight [text-shadow:0_2px_0_rgb(27_20_49/.35)]">{live && talking ? "Go on…" : title}</p>
-          <p className="text-[15px] leading-snug text-milk/95" role="status">{hint ?? (live ? <>Try “{example}”.</> : more)}</p>
+          <p className="text-[15px] leading-snug text-balance text-milk/95" role="status">{hint ?? (live ? <>Try “{example}”.</> : more)}</p>
         </div>
         <form
           className="sticker-sm flex items-center gap-1 rounded-full bg-milk p-1.5 pl-5 text-ink"
