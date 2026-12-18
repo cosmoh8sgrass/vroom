@@ -22,9 +22,9 @@ function canvas(w: number, h: number): [HTMLCanvasElement, Ctx] {
 /** Remove the plain background by walking in from the edges, so white parts inside stay. */
 export function cutOut(data: Uint8ClampedArray, w: number, h: number): void {
   const whiteness = (i: number) => {
-    const r = data[i * 4]!;
-    const g = data[i * 4 + 1]!;
-    const b = data[i * 4 + 2]!;
+    const r = data[i * 4];
+    const g = data[i * 4 + 1];
+    const b = data[i * 4 + 2];
     const low = Math.min(r, g, b);
     return Math.max(r, g, b) - low > 26 ? 0 : low;
   };
@@ -57,7 +57,7 @@ function finish(source: HTMLCanvasElement, inkEdge: boolean): Sticker | null {
   let x0 = w, y0 = h, x1 = -1, y1 = -1;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      if (pixels[(y * w + x) * 4 + 3]! < 40) continue;
+      if (pixels[(y * w + x) * 4 + 3] < 40) continue;
       if (x < x0) x0 = x;
       if (x > x1) x1 = x;
       if (y < y0) y0 = y;

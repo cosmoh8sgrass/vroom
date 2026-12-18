@@ -250,10 +250,12 @@ const grandma: Art = (p, pose) => {
   mouth(p, pose, 9, -84 + hy, 9);
   if (pose.arms === "run" || pose.arms === "down" || pose.arms === "forward") p.hose(-7, -68 + y, 20, -66 + y, 7, 9, "#9A55CC");
   else {
+    // Raised arms go wide, or they would cover her face.
+    const wide = pose.arms === "up" ? 27 : 0;
     const a = hand(pose, 0, 30);
-    p.hose(-7, -68 + y, -7 + a.x, -68 + y + a.y, a.bend, 9, "#9A55CC");
+    p.hose(-7, -68 + y, -7 + a.x - wide, -68 + y + a.y, a.bend, 9, "#9A55CC");
     const b = hand(pose, 1, 30);
-    p.hose(0, -68 + y, b.x, -68 + y + b.y, b.bend, 9, cardigan);
+    p.hose(0, -68 + y, b.x + wide, -68 + y + b.y, b.bend, 9, cardigan);
   }
 };
 

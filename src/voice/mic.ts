@@ -1,0 +1,181 @@
+import { Resampler, Segmenter } from "./segmenter";
+import { MicUnavailable, Transcriber, type Pass } from "./transcribe";
+
+export type MicState = "off" | "asking" | "live" | "blocked" | "missing" | "busy" | "unavailable";
+
+export interface Heard {
+  text: string;
+  /** From the last sound they made to the words arriving. */
+  heardMs: number;
+}
+
+interface Listeners {
+  state: (state: MicState) => void;
+  /** True while somebody is speaking or their words are on the way. */
+  talking: (talking: boolean) => void;
+  heard: (heard: Heard) => void;
+  /** Speech that could not be turned into words. */
+  trouble: (error: unknown) => void;
+}
+
+// Runs on the audio thread and only passes samples along.
+const WORKLET = `registerProcessor("tap", class extends AudioWorkletProcessor {
+  process([input]) { if (input[0]) this.port.postMessage(input[0].slice(0)); return true; }
+});`;
+
+export class Mic {
+  state: MicState = "off";
+  private transcriber: Transcriber;
+  private stream: MediaStream | null = null;
+  private context: AudioContext | null = null;
+  private segmenter = new Segmenter();
+  private current: { abort: AbortController; result: Promise<string>; quietSince: number } | null = null;
+  private pending = 0;
+  private speaking = false;
+  private recorder: MediaRecorder | null = null;
+  private starting = 0;
+
+  constructor(getPass: () => Promise<Pass>, private readonly on: Listeners) {
+    this.transcriber = new Transcriber(getPass);
+  }
+
+  get level(): number {
+    return this.state === "live" ? this.segmenter.level : 0;
+  }
+
+  private set(state: MicState): void {
+    this.state = state;
+    this.on.state(state);
+  }
+
+  async start(): Promise<void> {
+    if (this.state === "live" || this.state === "asking") return;
+    const turn = ++this.starting;
+    this.set("asking");
+    // The pass and the permission box can happen together.
+    const pass = this.transcriber.ready();
+    pass.catch(() => undefined);
+    let stream: MediaStream;
+    try {
+      if (!navigator.mediaDevices) throw new DOMException("No microphone here", "NotFoundError");
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    } catch (error) {
+      if (turn === this.starting) this.set(error instanceof DOMException && error.name === "NotAllowedError" ? "blocked" : "missing");
+      return;
+    }
+    const drop = () => stream.getTracks().forEach((t) => t.stop());
+    try {
+      await pass;
+    } catch (error) {
+      drop();
+      if (turn === this.starting) this.set(error instanceof MicUnavailable && error.reason === "busy" ? "busy" : "unavailable");
+      return;
+    }
+    if (turn !== this.starting) return drop();
+
+    const context = new AudioContext();
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+    await context.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    if (turn !== this.starting) {
+      drop();
+      void context.close();
+      return;
+    }
+    const resampler = new Resampler(context.sampleRate);
+    const tap = new AudioWorkletNode(context, "tap", { numberOfOutputs: 1, channelCount: 1 });
+    tap.port.onmessage = (event: MessageEvent<Float32Array>) => this.take(resampler.push(event.data));
+    context.createMediaStreamSource(stream).connect(tap);
+    // Some browsers only run a node that leads somewhere. It outputs silence.
+    tap.connect(context.destination);
+    this.segmenter = new Segmenter();
+    this.stream = stream;
+    this.context = context;
+    // Safari can hand back a paused one after all that waiting.
+    void context.resume();
+    stream.getAudioTracks()[0]?.addEventListener("ended", () => this.stop());
+    this.set("live");
+  }
+
+  stop(): void {
+    this.starting++;
+    this.handle(this.segmenter.flush());
+    this.stopRecording();
+    this.stream?.getTracks().forEach((t) => t.stop());
+    void this.context?.close();
+    this.stream = null;
+    this.context = null;
+    if (this.state !== "off") this.set("off");
+  }
+
+  private take(samples: Float32Array): void {
+    this.handle(this.segmenter.push(samples));
+  }
+
+  private tell(): void {
+    this.on.talking(this.speaking || this.pending > 0);
+  }
+
+  private handle(events: ReturnType<Segmenter["push"]>): void {
+    for (const event of events) {
+      if (event.type === "start") {
+        this.speaking = true;
+        this.tell();
+      } else if (event.type === "pause") {
+        const abort = new AbortController();
+        const result = this.transcriber.transcribe(event.audio, abort.signal);
+        result.catch(() => undefined);
+        this.current = { abort, result, quietSince: performance.now() - event.quietMs };
+      } else if (event.type === "resume") {
+        // They were only breathing. The longer phrase gets sent instead.
+        this.current?.abort.abort();
+        this.current = null;
+      } else {
+        this.speaking = false;
+        const phrase = this.current;
+        this.current = null;
+        if (phrase) void this.deliver(phrase);
+        this.tell();
+      }
+    }
+  }
+
+  private async deliver({ result, quietSince }: { result: Promise<string>; quietSince: number }): Promise<void> {
+    this.pending++;
+    try {
+      const text = await result;
+      if (text) this.on.heard({ text, heardMs: Math.round(performance.now() - quietSince) });
+    } catch (error) {
+      if (error instanceof MicUnavailable) {
+        this.stop();
+        this.set(error.reason === "busy" ? "busy" : "unavailable");
+      } else this.on.trouble(error);
+    } finally {
+      this.pending--;
+      this.tell();
+    }
+  }
+
+  // ---------- a recording of your own voice, kept on this device unless you share it ----------
+
+  /** Record from now until stopRecording. Resolves with the whole take. */
+  record(): Promise<Blob> | null {
+    if (!this.stream || typeof MediaRecorder === "undefined") return null;
+    this.stopRecording();
+    const type = ["audio/webm;codecs=opus", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t));
+    const recorder = new MediaRecorder(this.stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 32_000 });
+    const parts: Blob[] = [];
+    const take = new Promise<Blob>((resolve) => {
+      recorder.ondataavailable = (e) => parts.push(e.data);
+      recorder.onstop = () => resolve(new Blob(parts, { type: recorder.mimeType.split(";")[0] }));
+    });
+    recorder.start();
+    this.recorder = recorder;
+    return take;
+  }
+
+  stopRecording(): void {
+    if (this.recorder && this.recorder.state !== "inactive") this.recorder.stop();
+    this.recorder = null;
+  }
+}

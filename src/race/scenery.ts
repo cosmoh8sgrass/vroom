@@ -11,6 +11,8 @@ export interface View {
   /** Track edges on screen. */
   top: number;
   bottom: number;
+  /** How far the start line leans: pixels sideways for each pixel down. */
+  slant: number;
   /** Seconds, for anything that moves on its own. */
   t: number;
 }
@@ -49,8 +51,8 @@ function paintCrowd(dpr: number, rowHeight: number, seed: number): HTMLCanvasEle
     const x = (i + 0.5) * (width / count) + (random() - 0.5) * step * 0.25;
     const y = rowHeight * (0.72 + random() * 0.14);
     const r = rowHeight * (0.23 + random() * 0.05);
-    const shirt = colors[Math.floor(random() * colors.length)]!;
-    const skin = ["#F6C199", "#C98A5B", "#8D5A3B", "#FFDCC0", "#9BD27A", "#E9A452"][Math.floor(random() * 6)]!;
+    const shirt = colors[Math.floor(random() * colors.length)];
+    const skin = ["#F6C199", "#C98A5B", "#8D5A3B", "#FFDCC0", "#9BD27A", "#E9A452"][Math.floor(random() * 6)];
     g.fillStyle = shirt;
     g.beginPath();
     g.roundRect(x - r * 1.15, y + r * 0.7, r * 2.3, rowHeight, r * 0.8);
@@ -165,7 +167,7 @@ export class Scenery {
   private blimp(c: Ctx, v: View): void {
     const s = v.top / 330;
     const span = v.w + 420 * s;
-    const x = loop(v.w * 0.2 + v.t * 11 - v.cam * 0.04, span) - 210 * s;
+    const x = loop(v.w * 0.92 + v.t * 11 - v.cam * 0.04, span) - 210 * s;
     const y = v.top * 0.3 + Math.sin(v.t * 0.9) * 6 * s;
     c.save();
     c.translate(x, y);
@@ -181,7 +183,7 @@ export class Scenery {
     c.font = '25px "Dela Gothic One"';
     c.textAlign = "center";
     c.textBaseline = "middle";
-    c.fillText("CALLED IT", 2, 2);
+    c.fillText("GO KEVIN", 2, 2);
     c.restore();
   }
 
@@ -194,7 +196,7 @@ export class Scenery {
     c.fillStyle = STAND;
     c.fillRect(0, top - h * 0.1, v.w, v.top - top);
     for (let i = 0; i < rows; i++) {
-      const row = this.rows[i]!;
+      const row = this.rows[i];
       const depth = 0.3 + i * 0.05;
       const w = 900;
       const jump = Math.abs(Math.sin(v.t * (2.2 + this.cheer * 7) + i * 1.7)) * h * (0.05 + this.cheer * 0.34);
@@ -246,7 +248,7 @@ export class Scenery {
     const wide = size * 21;
     const from = Math.floor(v.cam / wide);
     for (let i = from; (i * wide) - v.cam < v.w; i++) {
-      const [text, ground, ink] = BOARDS[loop(i, BOARDS.length)]!;
+      const [text, ground, ink] = BOARDS[loop(i, BOARDS.length)];
       const x = i * wide - v.cam;
       c.fillStyle = ground;
       c.fillRect(x, y, wide - 4, h);
@@ -291,6 +293,8 @@ export class Scenery {
       c.fillRect(x, y, 10 + (i % 4) * 9, 3);
     }
     c.save();
+    // Painted on the ground, so it leans the same way the start line does.
+    c.transform(1, 0, -v.slant, 1, (v.slant * (v.top + v.bottom)) / 2, 0);
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.fillStyle = snow ? "rgba(58,42,99,.2)" : "rgba(255,233,199,.17)";
@@ -299,15 +303,15 @@ export class Scenery {
       const x = d * v.ppu - v.cam;
       if (x > -300 && x < v.w + 300) c.fillText(`${TRACK_LENGTH - d}`, x, (v.top + v.bottom) / 2 + lane * 0.1);
     }
-    c.restore();
     this.checks(c, v, 0, 2);
     this.checks(c, v, TRACK_LENGTH, 3);
+    c.restore();
   }
 
   private checks(c: Ctx, v: View, at: number, columns: number): void {
     const size = (v.bottom - v.top) / 18;
     const x0 = at * v.ppu - v.cam;
-    if (x0 < -200 || x0 > v.w + 200) return;
+    if (x0 < -400 || x0 > v.w + 400) return;
     for (let i = 0; i < 18; i++) {
       for (let j = 0; j < columns; j++) {
         c.fillStyle = (i + j) % 2 ? INK : CREAM;
@@ -318,7 +322,7 @@ export class Scenery {
 
   /** The finish arch stands in front of the back lanes, so it is drawn after them. */
   arch(c: Ctx, v: View): void {
-    const x = TRACK_LENGTH * v.ppu - v.cam;
+    const x = TRACK_LENGTH * v.ppu - v.cam + ((v.bottom - v.top) / 2) * v.slant;
     if (x < -400 || x > v.w + 400) return;
     const lane = (v.bottom - v.top) / 6;
     const size = lane * 0.5;

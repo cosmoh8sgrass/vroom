@@ -26,8 +26,7 @@ test("microphone passes run out for the day before the credit does", async () =>
     if (await t.mutation(internal.voice.allowMic, { casterId: `made-up-browser-${i % 20}` })) given++;
     vi.setSystemTime(Date.now() + 1000);
   }
-  expect(given).toBeGreaterThan(500);
-  expect(given).toBeLessThan(1500);
+  expect(given).toBe(500);
 });
 
 test("a race people called is summed up out loud, once", async () => {

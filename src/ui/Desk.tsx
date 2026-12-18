@@ -1,0 +1,114 @@
+import { useEffect, useRef, useState } from "react";
+import type { Mic, MicState } from "../voice/mic";
+import { Button, MicIcon, SendIcon } from "./bits";
+
+/** Lines that show off something different each time. */
+const IDEAS = [
+  "Moose slips on a banana", "Grandma steals a tractor", "A shark chases Kevin", "Toast explodes", "Pigeon is abducted by aliens", "A piano falls on Crab",
+  "Kevin gets a phone call", "The floor is lava", "Crab swaps places with Grandma", "Pigeon turns into a pineapple", "Moose falls in love with a traffic cone",
+  "Toast becomes enormous", "Grandma kicks Kevin", "Everybody dance", "Kevin falls down a hole", "It starts to snow", "Crab rides a rocket", "Moose falls asleep",
+  "Toast throws a pie at Pigeon", "Pigeon eats a pizza", "Grandma is on fire", "Gravity turns off", "Kevin is swallowed by a whale", "Crab puts on a top hat",
+];
+
+const SAYS: Record<MicState, [title: string, more: string]> = {
+  off: ["Whatever you say, happens.", "You're the commentator. Take the mic and call the race."],
+  asking: ["Say yes to the microphone", "AssemblyAI turns your speech into text. Your voice isn't kept unless you share it."],
+  live: ["You're live. Just talk.", "Name a runner and say what happens to them."],
+  blocked: ["The mic is blocked", "Allow it from the icon in your address bar, or type your call here."],
+  missing: ["No microphone found", "Type your call instead. It works just the same."],
+  busy: ["A lot of people are shouting", "Type your call for now, or try the mic again in a minute."],
+  unavailable: ["The mic is taking a break", "Type your call instead. It works just the same."],
+};
+
+interface Props {
+  mic: Mic | null;
+  micState: MicState;
+  talking: boolean;
+  hint: string | null;
+  onMic: () => void;
+  onSend: (text: string, source: "typed" | "tap") => void;
+}
+
+export function Desk({ mic, micState, talking, hint, onMic, onSend }: Props) {
+  const [text, setText] = useState("");
+  const [start, setStart] = useState(() => Math.floor(Math.random() * IDEAS.length));
+  const live = micState === "live";
+  const [title, more] = SAYS[micState];
+  const ideas = [0, 1, 2, 3].map((i) => IDEAS[(start + i) % IDEAS.length]);
+  const example = IDEAS[start % IDEAS.length];
+
+  return (
+    <div className="absolute inset-x-0 bottom-0 z-10 mx-auto flex max-w-[940px] items-center gap-7 px-4 pb-4 max-md:flex-col max-md:gap-3.5 max-md:pb-4 landscape:max-md:flex-row landscape:max-md:pb-2">
+      <MicButton mic={mic} state={micState} onClick={onMic} />
+      <div className="flex min-w-0 flex-1 flex-col gap-3 max-md:w-full">
+        <div className="text-milk max-md:text-center landscape:max-md:hidden">
+          <p className="font-display text-[clamp(19px,2.1vw,27px)] leading-tight [text-shadow:0_2px_0_rgb(27_20_49/.35)]">{live && talking ? "Go on…" : title}</p>
+          <p className="text-[15px] leading-snug text-milk/95" role="status">{hint ?? (live ? <>Try “{example}”.</> : more)}</p>
+        </div>
+        <form
+          className="sticker-sm flex items-center gap-1 rounded-full bg-milk p-1.5 pl-5 text-ink"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!text.trim()) return;
+            onSend(text.trim(), "typed");
+            setText("");
+          }}
+        >
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            maxLength={200}
+            aria-label="Type what happens in the race"
+            placeholder={`…or type it: ${example}`}
+            enterKeyHint="send"
+            autoComplete="off"
+            className="min-w-0 flex-1 bg-transparent text-[17px] font-semibold outline-none placeholder:text-ink/55"
+          />
+          <button type="submit" aria-label="Make it happen" className="press grid size-10 shrink-0 place-items-center rounded-full bg-tomato text-milk hover:bg-[#ff6142]"><SendIcon /></button>
+        </form>
+        <div className="scrollbar-none -mx-4 flex gap-2 overflow-x-auto px-4 pt-0.5 pb-1.5 md:mx-0 md:px-0" aria-label="Ideas. Press one and it happens.">
+          {ideas.map((idea) => (
+            <button
+              key={idea}
+              type="button"
+              onClick={() => { onSend(idea, "tap"); setStart((s) => s + 1 + ideas.indexOf(idea)); }}
+              className="press shrink-0 rounded-full border-[2.5px] border-ink bg-cream px-3 py-1 text-[14px] font-bold text-ink hover:bg-white"
+            >
+              {idea}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MicButton({ mic, state, onClick }: { mic: Mic | null; state: MicState; onClick: () => void }) {
+  const ring = useRef<HTMLSpanElement>(null);
+  const live = state === "live";
+  // The ring follows your voice 60 times a second, so it skips React.
+  useEffect(() => {
+    if (!live || !mic) return;
+    let id = 0;
+    const draw = () => {
+      if (ring.current) ring.current.style.transform = `scale(${1 + mic.level * 0.55})`;
+      id = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => cancelAnimationFrame(id);
+  }, [live, mic]);
+  return (
+    <div className="relative grid shrink-0 place-items-center">
+      <span ref={ring} className={`absolute inset-0 rounded-full bg-sun ${live ? "opacity-90" : "opacity-0"}`} aria-hidden />
+      <Button
+        tone={live ? "milk" : "tomato"}
+        onClick={onClick}
+        aria-pressed={live}
+        className={`sticker relative gap-3 font-display text-[20px] md:size-[140px] md:flex-col md:gap-1.5 md:px-2 md:text-[15px] max-md:px-7 max-md:py-3.5 landscape:max-md:px-4 landscape:max-md:py-2.5 ${live ? "text-tomato!" : ""}`}
+      >
+        <MicIcon className="size-7 md:size-11" />
+        {live ? "On air" : state === "asking" ? "Asking…" : "Take the mic"}
+      </Button>
+    </div>
+  );
+}

@@ -78,7 +78,7 @@ export function act(r: RacerState, race: RaceState, now: number, visualX: number
   const whole = (m.until - m.from) / TICKS_PER_SECOND;
   const u = clamp01(s / whole);
   const feel = (eyes: Pose["eyes"], mouth: Pose["mouth"], arms: Pose["arms"] = pose.arms) => Object.assign(pose, { eyes, mouth, arms });
-  const partner = m.other === undefined ? null : race.racers[m.other]!;
+  const partner = m.other === undefined ? null : race.racers[m.other];
 
   switch (m.id) {
     case "boost": case "overtake": case "lead":

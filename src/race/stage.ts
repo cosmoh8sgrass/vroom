@@ -35,7 +35,7 @@ export class Stage {
   private particles = new Particles();
   private sim = new RaceSim(1, []);
   private seed = 1;
-  private view: View = { w: 1, h: 1, cam: 0, ppu: 8, top: 1, bottom: 2, t: 0 };
+  private view: View = { w: 1, h: 1, cam: 0, ppu: 8, top: 1, bottom: 2, slant: 0, t: 0 };
   private units = 160;
   private dpr = 1;
   /** Positions one tick ago, to draw smoothly between ticks. */
@@ -63,7 +63,9 @@ export class Stage {
     this.canvas.height = Math.round(h * this.dpr);
     const tall = h > w * 1.1;
     const v = this.view;
-    Object.assign(v, { w, h, top: h * (tall ? 0.36 : 0.43), bottom: h * (tall ? 0.665 : 0.815) });
+    // The desk under the track needs a fixed number of pixels, however small the window is.
+    const bottom = tall ? h * 0.665 : Math.max(h * 0.66, h - 196);
+    Object.assign(v, { w, h, top: h * (tall ? 0.36 : 0.41), bottom, slant: tall ? 0.5 : 0.72 });
     this.pen = new Pen(this.c);
     this.scenery.resize(v.top * (tall ? 0.115 : 0.135), this.dpr);
   }
@@ -85,9 +87,9 @@ export class Stage {
     this.sim.setCalls(calls);
     // The past changed: keep racers where they were and let them drift to the truth.
     for (const r of this.sim.state.racers) {
-      const jump = old[r.id]! - r.x;
+      const jump = old[r.id] - r.x;
       if (Math.abs(jump) > 0.01) {
-        this.slip[r.id]! += jump;
+        this.slip[r.id] += jump;
         this.before[r.id] = r.x - r.speed;
       }
     }
@@ -130,12 +132,12 @@ export class Stage {
     const part = exact - tick;
     const now = s.tick + part;
     for (const r of s.racers) {
-      const last = this.before[r.id]!;
+      const last = this.before[r.id];
       // A jump of more than a few steps is a teleport or a swap, not running.
       const x = Math.abs(r.x - last) > 6 ? r.x : last + (r.x - last) * part;
-      this.slip[r.id]! *= Math.exp(-dt * 6);
-      this.shown[r.id] = x + this.slip[r.id]!;
-      this.glow[r.id] = Math.max(0, this.glow[r.id]! - dt);
+      this.slip[r.id] *= Math.exp(-dt * 6);
+      this.shown[r.id] = x + this.slip[r.id];
+      this.glow[r.id] = Math.max(0, this.glow[r.id] - dt);
     }
     this.playMoments(s.moments, s.tick);
 
@@ -157,7 +159,7 @@ export class Stage {
     const heavy = !s.world.some((w) => w.id === "lowgravity");
     const acts = s.racers.map((r) => {
       const ride = r.move?.id === "ride" ? thingHeight(r.move.thing!, r.move.size) : 0;
-      const a = act(r, s, now, this.shown[r.id]!, ride);
+      const a = act(r, s, now, this.shown[r.id], ride);
       if (!heavy && !a.hidden) {
         a.lift += 34 + Math.sin(v.t * 2.2 + r.id * 1.3) * 16;
         a.angle += Math.sin(v.t * 1.4 + r.id) * 0.22;
@@ -165,21 +167,21 @@ export class Stage {
       }
       return a;
     });
-    const order = s.racers.map((r) => r.id).sort((a, b) => a + acts[a]!.lane + (s.racers[a]!.move?.id === "piggyback" ? 0.2 : 0) - b - acts[b]!.lane - (s.racers[b]!.move?.id === "piggyback" ? 0.2 : 0));
+    const order = s.racers.map((r) => r.id).sort((a, b) => a + acts[a].lane + (s.racers[a].move?.id === "piggyback" ? 0.2 : 0) - b - acts[b].lane - (s.racers[b].move?.id === "piggyback" ? 0.2 : 0));
     for (const id of order) {
       for (const prop of s.props) if (prop.lane === id) this.drawProp(prop, now);
-      this.drawRacer(s.racers[id]!, acts[id]!, now, dt);
-      if (this.glow[id]! <= 0) this.drawTag(s.racers[id]!, acts[id]!);
+      this.drawRacer(s.racers[id], acts[id], now, dt);
+      if (this.glow[id] <= 0) this.drawTag(s.racers[id], acts[id]);
     }
     this.drawFights(s.racers, acts, now);
     this.particles.step(dt);
     this.particles.draw(c, v.cam);
-    for (const id of order) if (this.glow[id]! > 0) this.drawTag(s.racers[id]!, acts[id]!);
+    for (const id of order) if (this.glow[id] > 0) this.drawTag(s.racers[id], acts[id]);
     this.scenery.front(c, v, s.world, now);
     c.restore();
     if (s.world.some((w) => w.id === "confetti") || s.finishers.length > 0) this.rain(dt);
-    this.drawStrip(raceMs);
     if (this.podium) this.drawPodium();
+    else this.drawStrip(raceMs);
   }
 
   // ---------- camera and layout ----------
@@ -188,11 +190,11 @@ export class Stage {
     const v = this.view;
     const s = this.sim.state;
     const base = clamp(v.w / 7.6, 92, 215);
-    const xs = s.racers.map((r) => this.shown[r.id]!);
+    const xs = s.racers.map((r) => this.shown[r.id]);
     // Everyone who is leading, or has just had something happen to them, stays in view.
     const order = standings(s);
-    const busy = s.racers.filter((r) => this.glow[r.id]! > 0.2 || (r.move && r.move.id !== "scared")).map((r) => xs[r.id]!);
-    const must = [xs[order[0]!]!, xs[order[1]!]!, xs[order[2]!]!, ...busy];
+    const busy = s.racers.filter((r) => this.glow[r.id] > 0.2 || (r.move && r.move.id !== "scared")).map((r) => xs[r.id]);
+    const must = [xs[order[0]], xs[order[1]], xs[order[2]], ...busy];
     const high = Math.max(...must);
     const low = Math.max(Math.min(...must), high - base * 1.15);
     const want = clamp(high - low + base * 0.42, base * 0.8, base * 1.4);
@@ -206,10 +208,12 @@ export class Stage {
     v.cam = far ? goal : v.cam + (goal - v.cam) * (1 - Math.exp(-dt * 4.5));
   }
 
-  private lane(id: number): { y: number; scale: number } {
+  private lane(id: number): { x: number; y: number; scale: number } {
     const v = this.view;
     const h = (v.bottom - v.top) / 6;
-    return { y: v.top + (id + 0.84) * h, scale: ((h * 2.35) / 118) * (0.86 + (id / 5) * 0.28) };
+    const y = v.top + (id + 0.84) * h;
+    // The start line leans, so runners side by side don't hide each other.
+    return { x: ((v.top + v.bottom) / 2 - y) * v.slant, y, scale: ((h * 2.35) / 118) * (0.86 + (id / 5) * 0.28) };
   }
 
   private shadow(x: number, y: number, w: number, fade = 1): void {
@@ -239,8 +243,8 @@ export class Stage {
 
   private drawProp(prop: Prop, now: number): void {
     const v = this.view;
-    const { y, scale } = this.lane(prop.lane);
-    const x = prop.x * v.ppu - v.cam;
+    const { x: lean, y, scale } = this.lane(prop.lane);
+    const x = prop.x * v.ppu - v.cam + lean;
     const t = (now - prop.from) / TICKS_PER_SECOND;
     const fall = clamp(t / 0.45, 0, 1);
     const height = thingHeight(prop.thing, prop.size) * 1.15 * scale;
@@ -264,10 +268,10 @@ export class Stage {
     const { c, pen, view: v } = this;
     const spot = this.lane(r.id + a.lane);
     const scale = spot.scale;
-    const x = (this.shown[r.id]! + a.along) * v.ppu - v.cam + a.dx * scale;
+    const x = (this.shown[r.id] + a.along) * v.ppu - v.cam + spot.x + a.dx * scale;
     const y = spot.y;
     if (x < -v.w * 0.4 || x > v.w * 1.4) return;
-    const body = BODIES[r.id]!;
+    const body = BODIES[r.id];
     const m = r.move;
     const t = m ? since(m, now) : 0;
     const rest = m ? left(m, now) : 0;
@@ -298,7 +302,7 @@ export class Stage {
       c.scale(a.flip ? -a.sx : a.sx, a.sy);
       c.globalAlpha = a.alpha;
       pen.flat = a.flat;
-      pen.edge = this.glow[r.id]! > 0 ? SUN : CREAM;
+      pen.edge = this.glow[r.id] > 0 ? SUN : CREAM;
       if (became) this.drawBecome(became, a.pose, now);
       else {
         pen.halo = true;
@@ -363,7 +367,7 @@ export class Stage {
   /** Worn, held or stuck to the body: moves and turns with it. */
   private attached(r: RacerState, m: Status | null, a: Act, t: number, now: number): void {
     const { pen: p } = this;
-    const body = BODIES[r.id]!;
+    const body = BODIES[r.id];
     const [tx, ty] = body.top;
     const wear = r.looks.find((l) => l.id === "wear");
     if (wear) this.thing(wear.thing!, tx, ty + 20, thingHeight(wear.thing!, wear.size) * 0.95 * spring(since(wear, now) / 0.5), -0.06);
@@ -500,7 +504,7 @@ export class Stage {
 
   private front(r: RacerState, m: Status, a: Act, t: number, rest: number, top: number): void {
     const { c, pen: p } = this;
-    const body = BODIES[r.id]!;
+    const body = BODIES[r.id];
     const both = (draw: () => void) => { p.edge = CREAM; p.halo = true; draw(); p.halo = false; draw(); };
     switch (m.id) {
       case "eat": {
@@ -518,9 +522,9 @@ export class Stage {
         if (t < hit) {
           const u = t / hit;
           // Thrown things arc over from the thrower; the rest come from the sky.
-          const from = m.other === undefined ? null : this.sim.state.racers[m.other]!;
+          const from = m.other === undefined ? null : this.sim.state.racers[m.other];
           const scale = this.lane(r.id).scale;
-          const fx = from ? ((this.shown[from.id]! - this.shown[r.id]!) * this.view.ppu) / scale : 0;
+          const fx = from ? ((this.shown[from.id] - this.shown[r.id]) * this.view.ppu) / scale : 0;
           const fy = from ? (this.lane(from.id).y - this.lane(r.id).y) / scale - 120 : -620;
           this.thing(m.thing!, fx * (1 - u), fy * (1 - u) - (from ? 130 * 4 * u * (1 - u) : 0) + top * u, h, from ? u * 6 : 0);
         } else if (off < 0) this.thing(m.thing!, 0, -22 + Math.sin(t * 40) * Math.max(0, 0.5 - (t - hit)) * 8, h, 0, 1 + Math.max(0, 0.25 - (t - hit)) * 0.8, 1 - Math.max(0, 0.25 - (t - hit)) * 0.8);
@@ -574,7 +578,7 @@ export class Stage {
         }, "#6A4126"));
         break;
       case "phone": {
-        const text = PHONE[(r.id + m.from) % PHONE.length]!;
+        const text = PHONE[(r.id + m.from) % PHONE.length];
         this.bubble(text, body.top[0] + 34, top - 18, ease(t / 0.2) * ease(rest / 0.2));
         break;
       }
@@ -669,19 +673,19 @@ export class Stage {
     const { c, pen: p, view: v } = this;
     for (const r of racers) {
       const m = r.move;
-      if (m?.id !== "fight" || m.other === undefined || r.id > m.other || !acts[r.id]!.hidden) continue;
-      const a = acts[r.id]!;
+      if (m?.id !== "fight" || m.other === undefined || r.id > m.other || !acts[r.id].hidden) continue;
+      const a = acts[r.id];
       const spot = this.lane(r.id + a.lane);
       const t = since(m, now);
       c.save();
-      c.translate((this.shown[r.id]! + a.along) * v.ppu - v.cam, spot.y - 50 * spot.scale);
+      c.translate((this.shown[r.id] + a.along) * v.ppu - v.cam + spot.x, spot.y - 50 * spot.scale);
       c.scale(spot.scale, spot.scale);
       for (const halo of [true, false]) {
         p.edge = CREAM;
         p.halo = halo;
         for (let i = 0; i < 4; i++) {
           const g = i * 1.7 + Math.floor(t * 9) * 2.1;
-          const who = RACERS[i % 2 ? r.id : m.other]!;
+          const who = RACERS[i % 2 ? r.id : m.other];
           p.hose(Math.cos(g) * 40, Math.sin(g) * 30, Math.cos(g) * 92, Math.sin(g) * 66, 8, 10, who.color);
         }
         p.blob((g) => {
@@ -700,7 +704,7 @@ export class Stage {
       c.ellipse(0, 0, 58, 46, 0, 0, 7);
       c.fill();
       c.restore();
-      if (Math.random() < 0.3) this.particles.add("star", (this.shown[r.id]! + a.along) * v.ppu, spot.y - 60 * spot.scale, spot.scale);
+      if (Math.random() < 0.3) this.particles.add("star", (this.shown[r.id] + a.along) * v.ppu, spot.y - 60 * spot.scale, spot.scale);
     }
   }
 
@@ -713,8 +717,8 @@ export class Stage {
       this.emit.set(key, due - n);
       if (n > 0) this.particles.add(kind, x + dx * scale * (a.flip ? -1 : 1), y - (dy + a.lift) * scale, scale, Math.min(n, 4));
     };
-    const top = -BODIES[r.id]!.top[1];
-    const [mx] = BODIES[r.id]!.mouth;
+    const top = -BODIES[r.id].top[1];
+    const [mx] = BODIES[r.id].mouth;
     if (a.pose.stride > 1.2 && a.lift < 12 && !a.hidden) every("dust", 22, -22, 4);
     else if (a.pose.stride > 0.5 && a.lift < 12 && !a.hidden) every("dust", 4, -18, 3);
     if (!m) return;
@@ -753,7 +757,7 @@ export class Stage {
 
   private playMoments(moments: Moment[], tick: number): void {
     for (let i = moments.length - 1; i >= 0; i--) {
-      const m = moments[i]!;
+      const m = moments[i];
       if (tick - m.tick > 45) break;
       const key = `${m.type}:${m.who}:${m.other}:${m.thing}`;
       const last = this.played.get(key);
@@ -771,7 +775,7 @@ export class Stage {
     if (m.type !== "finish") this.highlight(m.who);
     const place = (id: number) => {
       const spot = this.lane(id);
-      return { x: this.shown[id]! * this.view.ppu, y: spot.y, scale: spot.scale };
+      return { x: this.shown[id] * this.view.ppu + spot.x, y: spot.y, scale: spot.scale };
     };
     const { x, y, scale } = place(m.who);
     const text = m.type === "drop" ? null : COMIC[m.type];
@@ -798,9 +802,9 @@ export class Stage {
     c.textAlign = "center";
     c.textBaseline = "middle";
     const spot = this.lane(r.id + a.lane);
-    const x = (this.shown[r.id]! + a.along) * v.ppu - v.cam + a.dx * spot.scale;
-    const name = RACERS[r.id]!.name;
-    const loud = clamp(this.glow[r.id]! / 0.4, 0, 1);
+    const x = (this.shown[r.id] + a.along) * v.ppu - v.cam + spot.x + a.dx * spot.scale;
+    const name = RACERS[r.id].name;
+    const loud = clamp(this.glow[r.id] / 0.4, 0, 1);
     if (x < -20 || x > v.w + 20) {
       // Somebody dropped off the screen: show who, and which way.
       const ahead = x > v.w;
@@ -819,7 +823,7 @@ export class Stage {
     const size = clamp(12 * spot.scale, 9, 15) * (1 + loud * 0.4);
     c.font = `${size}px "Dela Gothic One"`;
     const w = c.measureText(name).width + size;
-    const tall = -BODIES[r.id]!.top[1] * a.sy * (Math.abs(a.angle) > 1 ? 0.62 : 1);
+    const tall = -BODIES[r.id].top[1] * a.sy * (Math.abs(a.angle) > 1 ? 0.62 : 1);
     const y = spot.y - (Math.max(tall, 40) + Math.max(a.lift, 0) + 20) * spot.scale;
     c.fillStyle = loud > 0.5 ? SUN : "rgba(27,20,49,.86)";
     c.beginPath();
@@ -842,18 +846,18 @@ export class Stage {
       c.fill();
       c.save();
       c.clip();
-      const { x, y, zoom } = BODIES[r.id]!.face;
+      const { x, y, zoom } = BODIES[r.id].face;
       c.translate(size / 2, size / 2);
       c.scale(zoom * 2.5, zoom * 2.5);
       c.translate(-x, -y);
-      BODIES[r.id]!.draw(new Pen(c), CALM);
+      BODIES[r.id].draw(new Pen(c), CALM);
       c.restore();
       c.lineWidth = 8;
       c.strokeStyle = CREAM;
       c.stroke();
       return out;
     });
-    return this.faces[id]!;
+    return this.faces[id];
   }
 
   private drawStrip(raceMs: number): void {
@@ -881,7 +885,7 @@ export class Stage {
     }
     const order = standings(this.sim.state);
     for (const id of [...order].reverse()) {
-      const u = raceMs < 0 ? 0 : clamp(this.shown[id]! / TRACK_LENGTH, 0, 1);
+      const u = raceMs < 0 ? 0 : clamp(this.shown[id] / TRACK_LENGTH, 0, 1);
       const s = size * (id === order[0] ? 1.18 : 1);
       c.drawImage(this.face(id), x0 + (x1 - x0) * u - s / 2, y - s / 2, s, s);
     }
@@ -937,9 +941,9 @@ export class Stage {
       const k = place === 0 ? 1.28 : 1;
       c.scale(k, k);
       p.halo = true;
-      BODIES[who]!.draw(p, pose);
+      BODIES[who].draw(p, pose);
       p.halo = false;
-      BODIES[who]!.draw(p, pose);
+      BODIES[who].draw(p, pose);
       c.restore();
     }
     c.restore();
