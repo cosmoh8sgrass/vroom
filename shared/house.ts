@@ -69,3 +69,16 @@ export function planHouse(seed: number): HouseCall[] {
   }
   return plan;
 }
+
+/** The house caster waits this long after somebody speaks before filling in. */
+export const HOUSE_WAITS_MS = 9000;
+
+/**
+ * Everything that happens in a race: what people said, plus the house caster
+ * wherever people have gone quiet. Browsers and the server both use this, so
+ * they always agree.
+ */
+export function allCalls(seed: number, calls: readonly TimedCall[]): TimedCall[] {
+  const quiet = (at: number) => !calls.some((c) => c.atMs <= at && at - c.atMs < HOUSE_WAITS_MS);
+  return [...planHouse(seed).filter((h) => quiet(h.atMs)), ...calls];
+}

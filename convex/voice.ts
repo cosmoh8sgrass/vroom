@@ -1,0 +1,126 @@
+import { v } from "convex/values";
+import { ALL_SPOKEN_LINES } from "../shared/house";
+import { internal } from "./_generated/api";
+import { action, env, internalAction, internalMutation, internalQuery, query, type ActionCtx } from "./_generated/server";
+import { limiter } from "./limits";
+
+/** Irish, fast and excited: the closest thing to a real race caller. */
+const CASTER_VOICE = "aai-brayden";
+const TOKEN_SECONDS = 300;
+
+export const allowMic = internalMutation({
+  args: { casterId: v.string() },
+  handler: async (ctx, { casterId }) => {
+    const mine = await limiter.limit(ctx, "micToken", { key: casterId });
+    if (!mine.ok) return false;
+    return (await limiter.limit(ctx, "micTokenSite")).ok;
+  },
+});
+
+/**
+ * A five minute pass that lets this browser send speech straight to AssemblyAI.
+ * The audio never touches our server, and the pass can't be used for anything
+ * except short transcription.
+ */
+export const micToken = action({
+  args: { casterId: v.string() },
+  handler: async (ctx, { casterId }): Promise<{ status: "ok"; token: string; expiresAt: number } | { status: "busy" | "off" }> => {
+    if (!env.ASSEMBLYAI_API_KEY) return { status: "off" };
+    if (casterId.length > 64 || !(await ctx.runMutation(internal.voice.allowMic, { casterId }))) return { status: "busy" };
+    const off = { enabled: false };
+    const response = await fetch("https://token.assemblyai.com/v1/token", {
+      method: "POST",
+      headers: { Authorization: env.ASSEMBLYAI_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        product: "sync",
+        expires_in_seconds: TOKEN_SECONDS,
+        access: { streaming: off, speech_to_speech: off, dictation: off, tts: off, llm_gateway: off },
+      }),
+    });
+    if (!response.ok) {
+      console.error("AssemblyAI token failed:", response.status, (await response.text()).slice(0, 200));
+      return { status: "off" };
+    }
+    const { token } = (await response.json()) as { token: string };
+    return { status: "ok", token, expiresAt: Date.now() + (TOKEN_SECONDS - 30) * 1000 };
+  },
+});
+
+async function speak(ctx: ActionCtx, text: string) {
+  const response = await fetch("https://tts.us.assemblyai.com/v1/speech", {
+    method: "POST",
+    headers: { Authorization: env.ASSEMBLYAI_API_KEY ?? "", "Content-Type": "application/json" },
+    body: JSON.stringify({ text, voice_id: CASTER_VOICE, encoding: "mp3", sample_rate: 24000, stream: false }),
+  });
+  if (!response.ok) throw new Error(`AssemblyAI speech failed: ${response.status} ${(await response.text()).slice(0, 200)}`);
+  return await ctx.storage.store(new Blob([await response.arrayBuffer()], { type: "audio/mpeg" }));
+}
+
+export const allowRecap = internalMutation({
+  args: { raceId: v.id("races") },
+  handler: async (ctx, { raceId }) => {
+    const race = await ctx.db.get("races", raceId);
+    if (!race || race.recapId) return false;
+    const room = await limiter.limit(ctx, "recap", { key: race.roomId });
+    return room.ok && (await limiter.limit(ctx, "recapSite")).ok;
+  },
+});
+
+/** The house caster sums up a race that people called. */
+export const speakRecap = internalAction({
+  args: { raceId: v.id("races"), text: v.string() },
+  handler: async (ctx, { raceId, text }) => {
+    if (!env.ASSEMBLYAI_API_KEY || !(await ctx.runMutation(internal.voice.allowRecap, { raceId }))) return null;
+    const recapId = await speak(ctx, text);
+    await ctx.runMutation(internal.voice.saveRecap, { raceId, recapId });
+    return null;
+  },
+});
+
+export const saveRecap = internalMutation({
+  args: { raceId: v.id("races"), recapId: v.id("_storage") },
+  handler: async (ctx, { raceId, recapId }) => {
+    await ctx.db.patch("races", raceId, { recapId });
+    return null;
+  },
+});
+
+/** Speak the fixed lines once. Run after a deploy: npx convex run voice:prepare */
+export const prepare = internalAction({
+  args: {},
+  handler: async (ctx): Promise<number> => {
+    const have = new Map((await ctx.runQuery(internal.voice.savedLines, {})).map((l) => [l.key, l.text]));
+    let made = 0;
+    for (const line of ALL_SPOKEN_LINES) {
+      if (have.get(line.key) === line.text) continue;
+      await ctx.runMutation(internal.voice.saveLine, { ...line, audioId: await speak(ctx, line.text) });
+      made++;
+    }
+    return made;
+  },
+});
+
+export const savedLines = internalQuery({
+  args: {},
+  handler: async (ctx) => (await ctx.db.query("voiceLines").withIndex("by_key").take(200)).map(({ key, text }) => ({ key, text })),
+});
+
+export const saveLine = internalMutation({
+  args: { key: v.string(), text: v.string(), audioId: v.id("_storage") },
+  handler: async (ctx, line) => {
+    const old = await ctx.db.query("voiceLines").withIndex("by_key", (q) => q.eq("key", line.key)).unique();
+    if (old) {
+      await ctx.storage.delete(old.audioId);
+      await ctx.db.replace("voiceLines", old._id, line);
+    } else await ctx.db.insert("voiceLines", line);
+    return null;
+  },
+});
+
+export const lines = query({
+  args: {},
+  handler: async (ctx) => {
+    const rows = await ctx.db.query("voiceLines").withIndex("by_key").take(200);
+    return await Promise.all(rows.map(async (r) => ({ key: r.key, url: await ctx.storage.getUrl(r.audioId) })));
+  },
+});

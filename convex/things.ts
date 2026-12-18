@@ -1,0 +1,133 @@
+import { v } from "convex/values";
+import { THINGS } from "../shared/things";
+import { internal } from "./_generated/api";
+import { env, internalAction, internalMutation, internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { limiter } from "./limits";
+
+const RETRY_AFTER_MS = 10 * 60 * 1000;
+const MAX_ATTEMPTS = 5;
+
+/** Count a mention, and have the thing drawn if nobody has shouted it before. */
+export async function ensureThing(ctx: MutationCtx, word: string, casterId: string, name: string): Promise<void> {
+  if (!THINGS.has(word)) return;
+  const now = Date.now();
+  const row = await ctx.db.query("things").withIndex("by_word", (q) => q.eq("word", word)).unique();
+  if (row) {
+    const retry = row.status === "failed" && row.attempts < MAX_ATTEMPTS && now - row.lastAttemptAt > RETRY_AFTER_MS;
+    await ctx.db.patch("things", row._id, { count: row.count + 1 });
+    if (!retry) return;
+  }
+  if (!env.TREG_TOKEN) return;
+  // Check first, then spend: a blocked caster shouldn't use up the site's budget.
+  const mine = await limiter.limit(ctx, "picture", { key: casterId });
+  if (!mine.ok) return;
+  const site = await limiter.limit(ctx, "pictureSite");
+  if (!site.ok) return;
+  const attempts = (row?.attempts ?? 0) + 1;
+  if (row) await ctx.db.patch("things", row._id, { status: "drawing", attempts, lastAttemptAt: now });
+  else await ctx.db.insert("things", { word, status: "drawing", firstCaster: name, count: 1, attempts, lastAttemptAt: now });
+  await ctx.scheduler.runAfter(0, internal.things.draw, { word, attempt: attempts });
+}
+
+export async function picturesFor(ctx: QueryCtx, words: string[]) {
+  return await Promise.all(
+    words.map(async (word) => {
+      const row = await ctx.db.query("things").withIndex("by_word", (q) => q.eq("word", word)).unique();
+      return { word, status: row?.status ?? ("failed" as const), url: row?.imageId ? await ctx.storage.getUrl(row.imageId) : null };
+    }),
+  );
+}
+
+interface Prediction { id?: string; status?: string; output?: string | string[] }
+
+/** Draw one thing with FLUX Schnell through Treg. Usually takes about a second. */
+export const draw = internalAction({
+  args: { word: v.string(), attempt: v.number() },
+  handler: async (ctx, { word, attempt }) => {
+    try {
+      const token = env.TREG_TOKEN;
+      if (!token || !THINGS.has(word)) throw new Error("not drawable");
+      const headers = { "X-Treg-Token": token, "Content-Type": "application/json", "X-Treg-Route-Max-Cost": "0.004" };
+      const prompt =
+        `Cartoon sticker of a single ${word}, thick dark navy outline, flat bright colours, simple bold shapes, funny, ` +
+        `whole object visible and centred, side view, isolated on a plain pure white background, no text, no shadow`;
+      const submit = await fetch("https://treg.to/call/replicate.image-gen.flux-schnell", {
+        method: "POST",
+        headers: { ...headers, Prefer: "wait=10", "Idempotency-Key": `called-it-${word.replace(/[^a-z]+/g, "-")}-${attempt}` },
+        body: JSON.stringify({ input: { prompt, num_outputs: 1, aspect_ratio: "1:1", output_format: "webp" } }),
+      });
+      if (!submit.ok) throw new Error(`Treg said ${submit.status}: ${(await submit.text()).slice(0, 200)}`);
+      let prediction = (await submit.json()) as Prediction;
+      for (let i = 0; i < 40 && !["succeeded", "failed", "canceled"].includes(prediction.status ?? ""); i++) {
+        await new Promise((r) => setTimeout(r, 400));
+        const poll = await fetch(`https://treg.to/call/replicate.predictions.get?id=${encodeURIComponent(prediction.id ?? "")}`, { headers });
+        if (poll.ok) prediction = (await poll.json()) as Prediction;
+      }
+      const url = Array.isArray(prediction.output) ? prediction.output[0] : prediction.output;
+      if (prediction.status !== "succeeded" || !url) throw new Error(`picture ${prediction.status ?? "timed out"}`);
+      // Treg's links expire, so the picture is copied into Convex storage.
+      const image = await fetch(url);
+      const blob = await image.blob();
+      if (!image.ok || !blob.type.startsWith("image/") || blob.size > 3_000_000) throw new Error("bad picture file");
+      await ctx.runMutation(internal.things.drawn, { word, imageId: await ctx.storage.store(blob) });
+    } catch (error) {
+      console.error(`Could not draw "${word}":`, error instanceof Error ? error.message : error);
+      await ctx.runMutation(internal.things.drawn, { word });
+    }
+    return null;
+  },
+});
+
+export const drawn = internalMutation({
+  args: { word: v.string(), imageId: v.optional(v.id("_storage")) },
+  handler: async (ctx, { word, imageId }) => {
+    const row = await ctx.db.query("things").withIndex("by_word", (q) => q.eq("word", word)).unique();
+    if (row) await ctx.db.patch("things", row._id, imageId ? { status: "ready", imageId } : { status: "failed" });
+    return null;
+  },
+});
+
+/** The wall of everything anyone has shouted into existence, newest first. */
+export const museum = query({
+  args: {},
+  handler: async (ctx) => {
+    const rows = await ctx.db.query("things").withIndex("by_status", (q) => q.eq("status", "ready")).order("desc").take(240);
+    const careers = await ctx.db.query("careers").withIndex("by_racer").take(6);
+    return {
+      things: await Promise.all(
+        rows.map(async (r) => ({ word: r.word, firstCaster: r.firstCaster, count: r.count, url: r.imageId ? await ctx.storage.getUrl(r.imageId) : null })),
+      ),
+      careers: careers.map(({ racer, races, wins, falls, naps, abductions, thingsEaten }) => ({ racer, races, wins, falls, naps, abductions, thingsEaten })),
+    };
+  },
+});
+
+/** Draw the words the house caster uses, and a few favourites, before anyone visits. */
+export const prepare = internalMutation({
+  args: { words: v.array(v.string()) },
+  handler: async (ctx, { words }) => {
+    let started = 0;
+    for (const word of words) {
+      if (!THINGS.has(word)) throw new Error(`"${word}" is not on the list`);
+      const row = await ctx.db.query("things").withIndex("by_word", (q) => q.eq("word", word)).unique();
+      if (row && row.status !== "failed") continue;
+      const attempts = (row?.attempts ?? 0) + 1;
+      if (row) await ctx.db.patch("things", row._id, { status: "drawing", attempts, lastAttemptAt: Date.now() });
+      else await ctx.db.insert("things", { word, status: "drawing", firstCaster: "The house", count: 0, attempts, lastAttemptAt: Date.now() });
+      await ctx.scheduler.runAfter(started * 700, internal.things.draw, { word, attempt: attempts });
+      started++;
+    }
+    return started;
+  },
+});
+
+export const failures = internalQuery({
+  args: {},
+  handler: async (ctx) => (await ctx.db.query("things").withIndex("by_status", (q) => q.eq("status", "failed")).take(100)).map((r) => r.word),
+});
+
+/** The house caster's props, which appear in races nobody has called yet. */
+export const houseProps = query({
+  args: { words: v.array(v.string()) },
+  handler: async (ctx, { words }) => await picturesFor(ctx, words.slice(0, 20).filter((w) => THINGS.has(w))),
+});

@@ -8,7 +8,14 @@
  * @module
  */
 
-import type * as myFunctions from "../myFunctions.js";
+import type * as crons from "../crons.js";
+import type * as limits from "../limits.js";
+import type * as presence from "../presence.js";
+import type * as replays from "../replays.js";
+import type * as rooms from "../rooms.js";
+import type * as text from "../text.js";
+import type * as things from "../things.js";
+import type * as voice from "../voice.js";
 
 import type {
   ApiFromModules,
@@ -17,7 +24,14 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
-  myFunctions: typeof myFunctions;
+  crons: typeof crons;
+  limits: typeof limits;
+  presence: typeof presence;
+  replays: typeof replays;
+  rooms: typeof rooms;
+  text: typeof text;
+  things: typeof things;
+  voice: typeof voice;
 }>;
 
 /**
@@ -46,4 +60,8 @@ export declare const internal: FilterApi<
   FunctionReference<any, "internal">
 >;
 
-export declare const components: {};
+export declare const components: {
+  staticHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"staticHosting">;
+  rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;
+  presence: import("@convex-dev/presence/_generated/component.js").ComponentApi<"presence">;
+};
