@@ -190,7 +190,7 @@ export class Stage {
     const v = this.view;
     const s = this.sim.state;
     const base = clamp(v.w / 7.6, 92, 215);
-    const xs = s.racers.map((r) => this.shown[r.id]);
+    const xs = s.racers.map((r) => this.shown[r.id] + this.lane(r.id).x / v.ppu);
     // Everyone who is leading, or has just had something happen to them, stays in view.
     const order = standings(s);
     const busy = s.racers.filter((r) => this.glow[r.id] > 0.2 || (r.move && r.move.id !== "scared")).map((r) => xs[r.id]);
@@ -899,7 +899,7 @@ export class Stage {
     c.fillRect(0, 0, v.w, v.h);
     const tall = v.h > v.w * 1.1;
     const unit = Math.min(v.w / 460, (v.h * (tall ? 0.4 : 0.62)) / 330);
-    const floor = v.h * (tall ? 0.66 : 0.74);
+    const floor = v.h * (tall ? 0.585 : 0.74);
     const cx = tall ? v.w / 2 : v.w * 0.31;
     c.save();
     c.translate(cx, floor);

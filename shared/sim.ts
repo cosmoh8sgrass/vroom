@@ -144,7 +144,7 @@ export class RaceSim {
     const sorted = [...calls].sort((a, b) => a.atMs - b.atMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const done = this.calls.slice(0, this.nextCall);
     const samePast = done.every((c, i) => sorted[i]?.id === c.id && sorted[i]?.atMs === c.atMs);
-    const late = sorted[this.nextCall] !== undefined && tickOf(sorted[this.nextCall]!) < this.state.tick;
+    const late = sorted[this.nextCall] !== undefined && tickOf(sorted[this.nextCall]) < this.state.tick;
     this.calls = sorted;
     if (samePast && !late) return;
     const target = this.state.tick;
@@ -168,8 +168,8 @@ export class RaceSim {
 
   private step(): void {
     const s = this.state;
-    while (this.nextCall < this.calls.length && tickOf(this.calls[this.nextCall]!) <= s.tick) {
-      const call = this.calls[this.nextCall]!;
+    while (this.nextCall < this.calls.length && tickOf(this.calls[this.nextCall]) <= s.tick) {
+      const call = this.calls[this.nextCall];
       const random = makeRandom(hash(this.seed, call.atMs, this.nextCall));
       if (!s.finished) for (const event of call.events) this.apply(event, random);
       this.nextCall++;
@@ -200,8 +200,8 @@ export class RaceSim {
       }
       const slot = Math.floor(s.tick / 45);
       const part = (s.tick % 45) / 45;
-      const row = this.wobble[r.id]!;
-      const natural = row[slot]! * (1 - part) + row[slot + 1]! * part;
+      const row = this.wobble[r.id];
+      const natural = row[slot] * (1 - part) + row[slot + 1] * part;
       const band = clamp(((average - r.x) / TRACK_LENGTH) * 0.9, -0.1, 0.13);
       let mul = r.move ? r.move.mul : 1;
       for (const look of r.looks) mul *= look.mul;
@@ -210,7 +210,7 @@ export class RaceSim {
         const second = Math.max(...running.filter((o) => o !== r).map((o) => o.x));
         if (r.x > second + 14) r.move.until = s.tick;
       }
-      if (r.move?.id === "overtake" && r.move.other !== undefined && r.x > s.racers[r.move.other]!.x + 12) r.move.until = s.tick;
+      if (r.move?.id === "overtake" && r.move.other !== undefined && r.x > s.racers[r.move.other].x + 12) r.move.until = s.tick;
       const target = BASE_SPEED * (natural + band) * mul * worldMul * (sprint ? 1.25 : 1);
       // Stops are instant and funny; getting back up to speed takes a moment.
       r.speed = Math.abs(target) < Math.abs(r.speed) ? target : r.speed + (target - r.speed) * 0.22;
@@ -220,7 +220,7 @@ export class RaceSim {
     // Piggyback: the rider goes wherever the carrier goes.
     for (const r of s.racers) {
       if (r.move?.id === "piggyback" && r.move.other !== undefined && r.finishedAt === null) {
-        const carrier = s.racers[r.move.other]!;
+        const carrier = s.racers[r.move.other];
         r.x = carrier.x + 1;
         r.speed = carrier.speed;
       }
@@ -241,11 +241,11 @@ export class RaceSim {
     for (const r of crossed) this.finish(r);
     const first = s.finishers[0];
     if (!s.finished && first !== undefined) {
-      const since = s.tick - s.racers[first]!.finishedAt!;
+      const since = s.tick - s.racers[first].finishedAt!;
       if (s.finishers.length >= 3 || since > seconds(3.5)) s.finished = true;
     }
     if (!s.finished && s.tick >= MAX_TICK) {
-      for (const id of standings(s)) if (s.racers[id]!.finishedAt === null && s.finishers.length < 3) this.finish(s.racers[id]!);
+      for (const id of standings(s)) if (s.racers[id].finishedAt === null && s.finishers.length < 3) this.finish(s.racers[id]);
       s.finished = true;
     }
   }
@@ -277,10 +277,10 @@ export class RaceSim {
   }
 
   private resolve(target: number | undefined): RacerState[] {
-    const order = standings(this.state).map((id) => this.state.racers[id]!).filter((r) => r.finishedAt === null);
+    const order = standings(this.state).map((id) => this.state.racers[id]).filter((r) => r.finishedAt === null);
     if (order.length === 0) return [];
-    if (target === undefined || target === LEADER) return [order[0]!];
-    if (target === LAST) return [order[order.length - 1]!];
+    if (target === undefined || target === LEADER) return [order[0]];
+    if (target === LAST) return [order[order.length - 1]];
     if (target === EVERYONE) return order;
     const r = this.state.racers[target];
     return r && r.finishedAt === null ? [r] : [];

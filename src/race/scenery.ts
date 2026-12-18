@@ -165,6 +165,8 @@ export class Scenery {
   }
 
   private blimp(c: Ctx, v: View): void {
+    // On a phone the progress strip needs that piece of sky.
+    if (v.w < 720) return;
     const s = v.top / 330;
     const span = v.w + 420 * s;
     const x = loop(v.w * 0.92 + v.t * 11 - v.cam * 0.04, span) - 210 * s;

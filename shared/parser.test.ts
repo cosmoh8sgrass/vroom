@@ -103,6 +103,82 @@ const LINES: [said: string, happens: string[]][] = [
   ["It's snowing, and Crab slips on the ice", ["It snows", "Crab falls over"]],
   ["Toast grabs a jetpack while Moose takes a nap", ["Toast rides a jetpack", "Moose falls asleep"]],
   ["Pigeon kicks Moose, then Moose swaps places with Kevin", ["Pigeon wallops Moose", "Moose swaps places with Kevin"]],
+  // Telling the race what to do
+  ["Go Kevin go!", ["Kevin speeds up"]],
+  ["Run, Kevin, run!", ["Kevin speeds up"]],
+  ["Speed up, Crab!", ["Crab speeds up"]],
+  ["Slow down, Pigeon.", ["Pigeon runs out of puff"]],
+  ["Make the crab huge.", ["Crab goes giant"]],
+  ["Make them all dance.", ["Everyone dances"]],
+  ["Turn Kevin into a potato.", ["Kevin turns into a potato"]],
+  ["Turn everyone into frogs.", ["Everyone turns into a frog"]],
+  ["Give Kevin a hat.", ["Kevin puts on a hat"]],
+  ["Drop a piano on Kevin.", ["A piano lands on Kevin"]],
+  ["Throw a pie at Kevin's face.", ["A pie lands on Kevin"]],
+  ["Put a trampoline in front of Moose.", ["A trampoline drops in"]],
+  ["Push Kevin off a cliff.", ["Kevin falls down a hole"]],
+  ["Kill Kevin.", ["Kevin falls over"]],
+  ["Release the hounds.", ["A dog drops in"]],
+  ["Turn off gravity.", ["Gravity is off"]],
+  ["Turn off the lights.", ["Night falls"]],
+  ["And they're off!", ["Everyone speeds up"]],
+  // Names the way speech recognition and hurried typing spell them
+  ["Mouse slips on a banana.", ["Moose trips over a banana"]],
+  ["Grand Ma steals a tractor", ["Grandma rides a tractor"]],
+  ["Grammar falls over.", ["Grandma falls over"]],
+  ["Grab is eaten by a whale.", ["Crab is swallowed by a whale"]],
+  ["Post is on fire.", ["Toast is on fire"]],
+  ["Devin explodes.", ["Kevin explodes"]],
+  ["Grnadma wins", ["Grandma goes for the lead"]],
+  ["Keviiiin falls over", ["Kevin falls over"]],
+  // Sports commentary
+  ["It's Pigeon by a nose!", ["Pigeon goes for the lead"]],
+  ["Crab crosses the line first!", ["Crab goes for the lead"]],
+  ["Grandma leaves everyone in the dust.", ["Grandma goes for the lead"]],
+  ["Grandma pulls ahead of Kevin.", ["Grandma overtakes Kevin"]],
+  ["Moose is neck and neck with Crab.", ["Moose chases Crab"]],
+  ["Kevin is dead last.", ["Kevin drops back"]],
+  ["He's done it! Kevin has done it!", ["Kevin goes for the lead"]],
+  ["Moose and Crab are fighting for first place.", ["Moose fights Crab"]],
+  ["Moose is in the lead, then Grandma, then Crab, and Kevin is last.", ["Moose goes for the lead", "Kevin drops back"]],
+  ["Oh no, Moose has fallen.", ["Moose falls over"]],
+  ["A piano has fallen on Kevin!", ["A piano lands on Kevin"]],
+  // Who does what to whom
+  ["Kevin and Grandma swap places.", ["Kevin swaps places with Grandma"]],
+  ["Make Kevin and Grandma kiss.", ["Kevin hugs Grandma"]],
+  ["Grandma freezes everyone.", ["Everyone freezes solid"]],
+  ["Crab drops a bomb on Kevin.", ["Kevin explodes"]],
+  ["Crab pinches Kevin.", ["Crab wallops Kevin"]],
+  ["Grandma gives Kevin a cake.", ["Kevin gobbles a cake"]],
+  ["Grandma hits the crab with a frying pan.", ["Grandma throws a frying pan at Crab"]],
+  ["A clown on a unicycle chases Grandma.", ["Grandma is chased by a clown"]],
+  ["10 bees attack Kevin.", ["Kevin is chased by a bee"]],
+  ["Toast gets eaten.", ["Toast is swallowed by a shark"]],
+  ["Kevin gets stuck in a washing machine.", ["Kevin gets stuck"]],
+  ["Grandma storms off.", ["Grandma is furious"]],
+  ["Crab meets Kevin and they get married.", ["Crab hugs Kevin"]],
+  // Pronouns, and things that carry over
+  ["Grandma is angry at Kevin so she hits him with her handbag", ["Grandma is furious", "Grandma throws a handbag at Kevin"]],
+  ["Kevin picks up a chair and hits Moose with it.", ["Kevin throws a chair at Moose"]],
+  ["A shark appears and eats Kevin.", ["Kevin is swallowed by a shark"]],
+  ["There's a banana on the floor and Kevin slips on it.", ["Kevin trips over a banana"]],
+  ["moose explodes crab falls asleep pigeon flies away", ["Moose explodes", "Crab falls asleep", "Pigeon takes off"]],
+  // Looks, words that are also things, and figures of speech
+  ["Kevin is a burrito.", ["Kevin turns into a burrito"]],
+  ["Grandma does a wheelie", ["Grandma spins out"]],
+  ["Bears chase Kevin.", ["Kevin is chased by a bear"]],
+  ["Toast lands butter side down.", ["Toast falls over"]],
+  ["Kevin gets a flat tire.", ["Kevin runs out of puff"]],
+  ["Pigeon steals a french fry.", ["Pigeon gobbles french fries"]],
+  ["a monkey steals the icecream", ["A chimpanzee drops in"]],
+  ["Kevin gets struck by a meteor", ["A meteor lands on Kevin"]],
+  ["Kevin gets sucked into a black hole.", ["Kevin falls down a hole"]],
+  // The world
+  ["It stops raining.", ["The sky clears"]],
+  ["Time stops.", ["Slow motion"]],
+  ["The track splits in half.", ["Earthquake!"]],
+  ["Confetti everywhere!", ["Confetti!"]],
+  ["The sun explodes.", ["Everyone explodes"]],
 ];
 
 describe("commentary becomes events", () => {
@@ -115,6 +191,11 @@ test("a pronoun at the start of a call means the racer from the last call", () =
   expect(parseCall("he falls asleep", { lastRacer: 5 }).events).toEqual([{ effect: "sleep", who: 5 }]);
 });
 
+test("'it works!' is about the page, not about the racer from the last call", () => {
+  expect(parseCall("Oh, it works!", { lastRacer: 5 }).events).toEqual([]);
+  expect(parseCall("she is asleep", { lastRacer: 5 }).events).toEqual([{ effect: "sleep", who: 1 }]);
+});
+
 test("an unknown verb still does something, and always the same thing", () => {
   const first = parseCall("Kevin files his paperwork");
   expect(first.improvised).toBe(true);
@@ -123,7 +204,7 @@ test("an unknown verb still does something, and always the same thing", () => {
 });
 
 test("chatter with nobody and nothing in it does nothing", () => {
-  for (const said of ["hello is this thing on", "um, okay", "ladies and gentlemen welcome", "", "???"]) {
+  for (const said of ["hello is this thing on", "um, okay", "ladies and gentlemen welcome", "", "???", "Who is winning?", "I'm so confused.", "that's so sad", "this is fire", "Wait, what is happening?"]) {
     expect(parseCall(said).events).toEqual([]);
   }
 });

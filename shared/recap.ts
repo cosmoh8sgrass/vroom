@@ -43,7 +43,7 @@ function story(state: RaceState, who: number, limit: number): string {
   const seen = new Set<string>();
   for (const m of state.moments) {
     if (m.who !== who || m.type === "finish" || m.type === "start") continue;
-    const line = PAST[m.type]?.(m, m.thing ? withArticle(m.thing) : "", m.other === undefined ? "" : RACERS[m.other]!.name);
+    const line = PAST[m.type]?.(m, m.thing ? withArticle(m.thing) : "", m.other === undefined ? "" : RACERS[m.other].name);
     if (line) seen.add(line);
   }
   const lines = [...seen].slice(-limit);
@@ -53,8 +53,8 @@ function story(state: RaceState, who: number, limit: number): string {
 export function recap(state: RaceState, seed: number): string {
   const random = makeRandom(seed ^ 0x2545f491);
   const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
-  const winner = state.finishers[0]!;
-  const name = RACERS[winner]!.name;
+  const winner = state.finishers[0];
+  const name = RACERS[winner].name;
   const how = story(state, winner, 2);
   const opening = how ? `${name} ${how}, and still won.` : `${name} wins, and somehow nothing happened to ${name} at all.`;
   const others = RACERS.filter((r) => r.id !== winner)

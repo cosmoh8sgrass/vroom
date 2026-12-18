@@ -27,7 +27,7 @@ export function CaptionBand({ caption, talking }: { caption: Caption | null; tal
           </p>
           <p className="flex flex-wrap items-center justify-center gap-1.5 text-[13px] font-bold sm:text-sm" style={{ animation: "pop-in 260ms 140ms both" }}>
             <Chip tone={caption.by ? "bg-sun text-ink" : "bg-milk text-ink"}>{caption.by === null ? "House caster" : caption.mine ? "You called it" : caption.by}</Chip>
-            {caption.by !== null && caption.events.slice(0, 3).map((e, i) => <Chip key={i} tone="bg-mint text-ink">{describe(e)}</Chip>)}
+            {caption.by !== null && caption.events.slice(0, 3).map(describe).filter((d) => plain(d) !== plain(words)).map((d) => <Chip key={d} tone="bg-mint text-ink">{d}</Chip>)}
             {caption.improvised && <Chip tone="bg-grape text-milk">the race improvised</Chip>}
             {caption.heardMs !== null && caption.heardMs < 5000 && <Chip tone="bg-sky text-ink">{(caption.heardMs / 1000).toFixed(1)}s from mouth to track</Chip>}
           </p>
@@ -36,6 +36,8 @@ export function CaptionBand({ caption, talking }: { caption: Caption | null; tal
     </div>
   );
 }
+
+const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9 ]/g, "");
 
 const Chip = ({ tone, children }: { tone: string; children: ReactNode }) => (
   <span className={`rounded-full border-[2.5px] border-ink px-2.5 py-0.5 ${tone}`}>{children}</span>

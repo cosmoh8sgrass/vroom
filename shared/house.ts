@@ -15,10 +15,10 @@ export const HOUSE_LINES: readonly HouseLine[] = [
   { key: "moose-giant", text: "Moose becomes absolutely enormous!" },
   { key: "moose-love", text: "Moose falls in love with a traffic cone." },
   { key: "grandma-tractor", text: "Grandma steals a tractor!" },
-  { key: "grandma-furious", text: "Grandma is furious!" },
+  { key: "grandma-tea", text: "Grandma stops for a cup of tea." },
   { key: "grandma-kevin", text: "Grandma kicks Kevin!" },
-  { key: "grandma-lead", text: "And Grandma takes the lead!" },
   { key: "grandma-trombone", text: "Grandma picks up a trombone." },
+  { key: "grandma-asleep", text: "Grandma has fallen asleep at the wheel." },
   { key: "toast-fire", text: "Toast is on fire!" },
   { key: "toast-toaster", text: "Toast turns into a toaster." },
   { key: "toast-wind", text: "Toast gets a second wind!" },
@@ -36,13 +36,13 @@ export const HOUSE_LINES: readonly HouseLine[] = [
   { key: "crab-skateboard", text: "Crab hops on a skateboard!" },
   { key: "kevin-fridge", text: "Kevin is crushed by a fridge!" },
   { key: "kevin-call", text: "Kevin gets a phone call from work." },
-  { key: "kevin-cries", text: "Kevin bursts into tears." },
+  { key: "kevin-parking", text: "Kevin is furious! Someone took his parking space." },
+  { key: "kevin-lead", text: "Kevin takes the lead! Nobody can believe it." },
   { key: "kevin-coffee", text: "Kevin drinks an espresso!" },
   { key: "kevin-hole", text: "Kevin falls down a hole." },
 ];
 
 export const INTRO_LINE: HouseLine = { key: "intro", text: "And they're off!" };
-export const HANDOVER_LINE: HouseLine = { key: "handover", text: "The mic is yours. Say what happens next." };
 export const WINNER_LINES: readonly HouseLine[] = [
   { key: "win-0", text: "Moose wins it! Those are some happy antlers." },
   { key: "win-1", text: "Grandma wins it! Dinner is at five." },
@@ -51,7 +51,7 @@ export const WINNER_LINES: readonly HouseLine[] = [
   { key: "win-4", text: "Crab wins it! Sideways, the whole way." },
   { key: "win-5", text: "Kevin wins it! He will mention this at work." },
 ];
-export const ALL_SPOKEN_LINES: readonly HouseLine[] = [INTRO_LINE, HANDOVER_LINE, ...HOUSE_LINES, ...WINNER_LINES];
+export const ALL_SPOKEN_LINES: readonly HouseLine[] = [INTRO_LINE, ...HOUSE_LINES, ...WINNER_LINES];
 
 export interface HouseCall extends TimedCall { key: string; text: string }
 

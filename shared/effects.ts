@@ -80,9 +80,9 @@ const WORLD_TEXT: Record<(typeof WORLD_EFFECTS)[number], string> = {
 };
 
 const UNCOUNTED = new Set(
-  "milk,spaghetti,honey,glue,superglue,paint,cheese,coffee,tea,chai,ramen,sushi,butter,gravy,ketchup,mustard,mayonnaise,mayo,jelly,jello,jam,bacon,popcorn,confetti,toilet paper,duct tape,bubble wrap,bubble tea,bread,rice,corn,salt,sugar,soup,curry,champagne,wine,beer,juice,lemonade,chocolate,peanut butter,hot sauce,maple syrup,wasabi,garlic,spinach,cabbage,lettuce,broccoli,soap".split(","),
+  "milk,spaghetti,honey,glue,superglue,paint,cheese,coffee,tea,chai,ramen,sushi,butter,gravy,ketchup,mustard,mayonnaise,mayo,jelly,jello,jam,bacon,popcorn,confetti,toilet paper,duct tape,bubble wrap,bubble tea,bread,rice,corn,salt,sugar,soup,curry,champagne,wine,beer,juice,lemonade,chocolate,peanut butter,hot sauce,maple syrup,wasabi,garlic,spinach,cabbage,lettuce,broccoli,soap,barley,broth,butter chicken,buttermilk,candy,caviar,charcoal,cheddar,chess,cider,cinnamon,cocoa,coleslaw,cornbread,cotton candy,custard,decaf,flour,fudge,furniture,glitter,guacamole,gum,ham,hot chocolate,jerky,baggage,luggage,macaroni,marmalade,meat,nectar,oatmeal,paneer,pasta,pastrami,pork,pottery,pumpernickel,rhubarb,salsa,sauerkraut,scuba,seafood,shampoo,silverware,slime,stuffing,sunscreen,syrup,toffee,tofu,toothpaste,tuna,vanilla,vinegar,wheat,yogurt".split(","),
 );
-const SINGULAR_S = /(?:bus|cactus|octopus|compass|hourglass|walrus|rhinoceros|platypus|hippopotamus|asparagus|venus|dress|chess|cyclops|christmas)$/;
+const SINGULAR_S = /(?:bus|cactus|octopus|compass|hourglass|walrus|rhinoceros|platypus|hippopotamus|asparagus|venus|thermos|cyclops|christmas|ss)$/;
 
 const isPlural = (thing: string) => thing.endsWith("s") && !SINGULAR_S.test(thing) && !thing.includes(" of ");
 
