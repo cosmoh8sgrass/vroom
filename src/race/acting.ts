@@ -225,7 +225,7 @@ export function act(r: RacerState, race: RaceState, now: number, visualX: number
       feel("scared", "yell", "flail");
       pose.air = true;
       const up = smooth(s / 0.9) * smooth((rest + 0.02) / 0.5);
-      a.lift = 118 * up;
+      a.lift = 54 * up;
       a.sx *= 1 - 0.2 * up;
       a.sy *= 1 - 0.2 * up;
       a.angle = Math.sin(s * 5) * 0.4 * up;

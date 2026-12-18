@@ -68,7 +68,7 @@ export function Desk({ mic, micState, talking, hint, onMic, onSend }: Props) {
           />
           <button type="submit" aria-label="Make it happen" className="press grid size-10 shrink-0 place-items-center rounded-full bg-tomato text-milk hover:bg-[#ff6142]"><SendIcon /></button>
         </form>
-        <div className="scrollbar-none short:hidden -mx-4 flex gap-2 overflow-x-auto px-4 pt-0.5 pb-1.5 md:mx-0 md:px-0" aria-label="Ideas. Press one and it happens.">
+        <div className="scrollbar-none short:hidden [mask-image:linear-gradient(90deg,#000_93%,transparent)] -mx-4 flex gap-2 overflow-x-auto px-4 pt-0.5 pb-1.5 md:mx-0 md:px-0" aria-label="Ideas. Press one and it happens.">
           {ideas.map((idea) => (
             <button
               key={idea}

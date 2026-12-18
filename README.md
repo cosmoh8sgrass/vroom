@@ -1,40 +1,70 @@
-# Welcome to your Convex + React (Vite) app
+# Called It
 
-This is a [Convex](https://convex.dev/) project created with [`npm create convex`](https://www.npmjs.com/package/create-convex).
+**A silly cartoon race where whatever the commentator says, happens.**
 
-After the initial setup (<2 minutes) you'll have a working full-stack app using:
+![A crab being abducted by aliens while a giant grandma and burning toast race on](docs/called-it.png)
 
-- Convex as your backend (database, server logic)
-- [React](https://react.dev/) as your frontend (web page interactivity)
-- [Vite](https://vitest.dev/) for optimized web hosting
-- [Tailwind](https://tailwindcss.com/) for building great looking accessible UI
+Six runners set off: a moose, a grandma, a slice of toast, a pigeon, a crab and Kevin. You take the mic and
+call the race. Say "Moose slips on a banana" and there is a banana, and there goes the moose, about half a
+second after you stop talking. Everybody else on the track sees it at the same moment, and they can grab
+their own mic and make it worse.
 
-## Get started
+No login and nothing to install. No microphone? Type it instead.
 
-If you just cloned this codebase and didn't use `npm create convex`, run:
+## What you can say
+
+- **Anything about a runner:** "Grandma steals a tractor", "Kevin gets a phone call", "Crab and Toast swap places"
+- **Anything about the world:** "The floor is lava", "Gravity turns off", "It starts to snow"
+- **Any thing at all:** "A trombone falls on Pigeon". There are 1,200 things it knows. The first time anybody
+  says one, it gets drawn and goes into the museum with your caster name on it.
+
+If nobody is talking, a house commentator calls the race, so it is never quiet.
+
+## How it works
+
+**The race is never sent over the network.** It is worked out from a seed and a list of calls, each with the
+moment it was made. Every browser runs the same simulation from the same list, so every screen shows the same
+race down to the last decimal. When a call arrives late, the browser rewinds to that moment and plays forward
+again in under a frame. The server runs the same code to decide who won. That also makes every race
+replayable from a link, without filming anything.
+
+**From your mouth to the track in about half a second.** The browser listens for pauses. 180 ms into a pause it
+already sends the phrase to be transcribed, and throws the answer away if you carry on talking. By the time it
+is sure you have finished, the words are usually back.
+
+**Understanding commentary.** The words go through a hand-written parser (`shared/parser.ts`), not a language
+model: it is instant, free, and gives every browser the same answer. It handles names speech recognition gets
+wrong ("grab" for Crab), pronouns, two things happening in one sentence, and orders like "make Kevin tiny".
+When it knows the runner but not the verb, the race improvises.
+
+| Part | What it does | Where |
+|---|---|---|
+| [Convex](https://convex.dev) | Tracks, calls, results, limits, live updates, files and the website itself | `convex/` |
+| [AssemblyAI](https://www.assemblyai.com) | Turns speech into text, and speaks the house commentator and the recap | `src/voice/transcribe.ts`, `convex/voice.ts` |
+| [Treg](https://treg.to) | Draws new things with FLUX Schnell | `convex/things.ts` |
+| React and canvas | The characters and effects are all drawn in code, and all the sounds are made in the browser | `src/race/`, `src/audio/` |
+
+## Run it
 
 ```
 npm install
 npm run dev
 ```
 
-If you're reading this README on GitHub and want to use this template, run:
+That starts a Convex backend and the website. Two keys switch on the extras. Without them you can still type
+calls, and things show up as emoji:
 
 ```
-npm create convex@latest -- -t react-vite
+npx convex env set ASSEMBLYAI_API_KEY   # speech to text and spoken lines
+npx convex env set TREG_TOKEN           # drawing new things
+npx convex run voice:prepare            # speak the house commentator's lines, once
 ```
 
-## Learn more
+`npm test` runs the simulation, parser, voice and server tests. `npm run lint` checks types and style.
 
-To learn more about developing your project with Convex, check out:
+## Your voice
 
-- The [Tour of Convex](https://docs.convex.dev/get-started) for a thorough introduction to Convex principles.
-- The rest of [Convex docs](https://docs.convex.dev/) to learn about all Convex features.
-- [Stack](https://stack.convex.dev/) for in-depth articles on advanced topics.
-
-## Join the community
-
-Join thousands of developers building full-stack apps with Convex:
-
-- Join the [Convex Discord community](https://convex.dev/community) to get help in real-time.
-- Follow [Convex on GitHub](https://github.com/convex/), star and contribute to the open-source implementation of Convex.
+Speech goes from your browser straight to AssemblyAI to be turned into text, and only while the mic button is
+on. Called It doesn't keep the sound. After a race you can choose to add your voice to the replay; then anybody
+with the replay link can hear it. The words you call are part of the race, so anybody on the track or with the
+replay link can read them.

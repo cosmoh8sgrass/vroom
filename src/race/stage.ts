@@ -451,22 +451,22 @@ export class Stage {
         break;
       case "hole": {
         const grow = ease(t / 0.14) * (t < 0.95 ? 1 : ease((1.25 - t) / 0.25));
-        this.pit(0, grow);
+        // The runner has already moved to the second hole, so the first one is behind them.
+        this.pit(-a.along * (this.view.ppu / this.lane(r.id).scale), grow);
         const next = ease((t - 0.8) / 0.15) * ease(rest / 0.25);
-        if (next > 0) this.pit(a.along * (this.view.ppu / this.lane(r.id).scale), next);
+        if (next > 0) this.pit(0, next);
         break;
       }
       case "ufo": {
         const up = ease(t / 0.4) * ease((rest + 0.1) / 0.45);
-        const ax = a.along * (this.view.ppu / this.lane(r.id).scale);
         c.save();
         c.globalAlpha = 0.5 * up;
         c.fillStyle = "#C8FF7A";
         c.beginPath();
-        c.moveTo(ax - 24, -232);
-        c.lineTo(ax + 24, -232);
-        c.lineTo(ax + 66, 4);
-        c.lineTo(ax - 66, 4);
+        c.moveTo(-24, -200);
+        c.lineTo(24, -200);
+        c.lineTo(66, 4);
+        c.lineTo(-66, 4);
         c.fill();
         c.restore();
         break;
@@ -599,18 +599,18 @@ export class Stage {
         break;
       }
       case "ufo": {
-        const ax = a.along * (this.view.ppu / this.lane(r.id).scale);
         const come = ease(t / 0.35) * ease((rest + 0.05) / 0.3);
-        const y = -238 - (1 - come) * 420;
+        // Low enough that the caption never hides it, even over the back lane.
+        const y = -206 - (1 - come) * 420;
         both(() => {
-          p.blob((g) => { g.arc(ax, y - 8, 30, Math.PI, 0); g.closePath(); }, "#BFF3FF");
-          p.blob(ellipse(ax, y, 68, 17), "#9D7BE8");
+          p.blob((g) => { g.arc(0, y - 8, 30, Math.PI, 0); g.closePath(); }, "#BFF3FF");
+          p.blob(ellipse(0, y, 68, 17), "#9D7BE8");
         });
         p.mark((g) => {
           for (let i = -2; i <= 2; i++) {
             g.fillStyle = (Math.floor(t * 9) + i) % 2 ? SUN : TOMATO;
             g.beginPath();
-            g.arc(ax + i * 23, y + 4 - Math.abs(i) * 2, 4.4, 0, 7);
+            g.arc(i * 23, y + 4 - Math.abs(i) * 2, 4.4, 0, 7);
             g.fill();
           }
         });
@@ -852,8 +852,10 @@ export class Stage {
       c.translate(-x, -y);
       BODIES[r.id].draw(new Pen(c), CALM);
       c.restore();
-      c.lineWidth = 8;
-      c.strokeStyle = CREAM;
+      c.beginPath();
+      c.arc(size / 2, size / 2, size / 2 - 6, 0, 7);
+      c.lineWidth = 11;
+      c.strokeStyle = INK;
       c.stroke();
       return out;
     });
