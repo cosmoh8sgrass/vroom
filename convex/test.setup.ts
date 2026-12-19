@@ -38,7 +38,8 @@ export function setup() {
   rateLimiter.register(t);
   return t;
 }
-export type T = ReturnType<typeof setup>;
+/** A test backend, or one that answers as if called from a given address. */
+export type T = ReturnType<ReturnType<typeof setup>["withRequestMetadata"]>;
 
 export async function openRoom(t: T, casterId = ANNA) {
   const made = await t.mutation(api.rooms.create, { casterId });

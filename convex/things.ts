@@ -1,7 +1,8 @@
 import { v } from "convex/values";
 import { THINGS } from "../shared/things";
 import { internal } from "./_generated/api";
-import { env, internalAction, internalMutation, internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
+import { env, internalAction,internalMutation, internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { limiter, placeOf } from "./limits";
 
 /** A drawing cut off by a restart never reports back, so after this long it counts as failed. */
@@ -18,6 +19,8 @@ export async function ensureThing(ctx: MutationCtx, word: string, casterId: stri
     await ctx.db.patch("things", row._id, { count: row.count + 1 });
     if (!retry) return;
   }
+  // The first caller goes on the museum wall now, even if the picture has to wait for a later mention.
+  const id = row?._id ?? (await ctx.db.insert("things", { word, status: "failed", firstCaster: name, count: 1, attempts: 0, lastAttemptAt: 0 }));
   if (!env.TREG_TOKEN) return;
   // Check first, then spend: a blocked caster shouldn't use up the site's budget.
   const mine = await limiter.limit(ctx, "picture", { key: casterId });
@@ -26,9 +29,7 @@ export async function ensureThing(ctx: MutationCtx, word: string, casterId: stri
   if (place && !(await limiter.limit(ctx, "picturePlace", { key: place })).ok) return;
   const site = await limiter.limit(ctx, "pictureSite");
   if (!site.ok) return;
-  const attempts = (row?.attempts ?? 0) + 1;
-  if (row) await ctx.db.patch("things", row._id, { status: "drawing", attempts, lastAttemptAt: now });
-  else await ctx.db.insert("things", { word, status: "drawing", firstCaster: name, count: 1, attempts, lastAttemptAt: now });
+  await ctx.db.patch("things", id, { status: "drawing", attempts: (row?.attempts ?? 0) + 1, lastAttemptAt: now });
   await ctx.scheduler.runAfter(0, internal.things.draw, { word, askedAt: now });
 }
 
@@ -91,11 +92,18 @@ export const drawn = internalMutation({
   },
 });
 
-/** The wall of everything anyone has shouted into existence, newest first. */
+const MUSEUM_SIZE = 240;
+
+/** The wall of everything anyone has shouted into existence: pictures first, then the rest, each newest first. */
 export const museum = query({
   args: {},
   handler: async (ctx) => {
-    const rows = await ctx.db.query("things").withIndex("by_status", (q) => q.eq("status", "ready")).order("desc").take(240);
+    const newest = async (status: Doc<"things">["status"], n: number) =>
+      n > 0 ? await ctx.db.query("things").withIndex("by_status", (q) => q.eq("status", status)).order("desc").take(n) : [];
+    const ready = await newest("ready", MUSEUM_SIZE);
+    const left = MUSEUM_SIZE - ready.length;
+    const waiting = [...(await newest("drawing", left)), ...(await newest("failed", left))];
+    const rows = [...ready, ...waiting.sort((a, b) => b._creationTime - a._creationTime).slice(0, left)];
     const careers = await ctx.db.query("careers").withIndex("by_racer").take(6);
     return {
       things: await Promise.all(
@@ -127,13 +135,9 @@ export const prepare = internalMutation({
   },
 });
 
+/** Pictures the drawing service turned down. A thing nobody has asked it for yet isn't one. */
 export const failures = internalQuery({
   args: {},
-  handler: async (ctx) => (await ctx.db.query("things").withIndex("by_status", (q) => q.eq("status", "failed")).take(100)).map((r) => r.word),
-});
-
-/** The house caster's props, which appear in races nobody has called yet. */
-export const houseProps = query({
-  args: { words: v.array(v.string()) },
-  handler: async (ctx, { words }) => await picturesFor(ctx, words.slice(0, 20).filter((w) => THINGS.has(w))),
+  handler: async (ctx) =>
+    (await ctx.db.query("things").withIndex("by_status", (q) => q.eq("status", "failed")).take(1200)).filter((r) => r.attempts > 0).map((r) => r.word),
 });

@@ -6,21 +6,22 @@ import { limiter, placeOf } from "./limits";
 
 /** Irish, fast and excited: the closest thing to a real race caller. */
 const CASTER_VOICE = "aai-brayden";
-const TOKEN_SECONDS = 300;
+/** Short, because nothing caps the audio a pass takes while it lasts. */
+const TOKEN_SECONDS = 120;
 
 export const allowMic = internalMutation({
   args: { casterId: v.string() },
   handler: async (ctx, { casterId }): Promise<"ok" | "busy" | "spent"> => {
-    const mine = await limiter.limit(ctx, "micToken", { key: casterId });
-    if (!mine.ok || !(await limiter.limit(ctx, "micTokenSite")).ok) return "busy";
+    if (!(await limiter.limit(ctx, "micToken", { key: casterId })).ok) return "busy";
     const place = await placeOf(ctx);
     if (place && !(await limiter.limit(ctx, "micTokenPlace", { key: place })).ok) return "spent";
+    if (!(await limiter.limit(ctx, "micTokenSite")).ok) return "busy";
     return (await limiter.limit(ctx, "micTokenDay")).ok ? "ok" : "spent";
   },
 });
 
 /**
- * A five minute pass that lets this browser send speech straight to AssemblyAI.
+ * A two minute pass that lets this browser send speech straight to AssemblyAI.
  * The audio never touches our server, and the pass can't be used for anything
  * except short transcription.
  */
@@ -46,7 +47,8 @@ export const micToken = action({
       return { status: "off" };
     }
     const { token } = (await response.json()) as { token: string };
-    return { status: "ok", token, lastsMs: (TOKEN_SECONDS - 30) * 1000 };
+    // The browser stops using it early, so a phrase sent at the last moment still gets in.
+    return { status: "ok", token, lastsMs: (TOKEN_SECONDS - 20) * 1000 };
   },
 });
 
@@ -60,21 +62,25 @@ async function speak(ctx: ActionCtx, text: string) {
   return await ctx.storage.store(new Blob([await response.arrayBuffer()], { type: "audio/mpeg" }));
 }
 
+// A scheduled function has no address of its own, so the place comes from whoever finished the race.
+const recapArgs = { raceId: v.id("races"), place: v.optional(v.string()) };
+
 export const allowRecap = internalMutation({
-  args: { raceId: v.id("races") },
-  handler: async (ctx, { raceId }) => {
+  args: recapArgs,
+  handler: async (ctx, { raceId, place }) => {
     const race = await ctx.db.get("races", raceId);
     if (!race || race.recapId) return false;
-    const room = await limiter.limit(ctx, "recap", { key: race.roomId });
-    return room.ok && (await limiter.limit(ctx, "recapSite")).ok;
+    if (!(await limiter.limit(ctx, "recap", { key: race.roomId })).ok) return false;
+    if (place && !(await limiter.limit(ctx, "recapPlace", { key: place })).ok) return false;
+    return (await limiter.limit(ctx, "recapSite")).ok;
   },
 });
 
 /** The house caster sums up a race that people called. */
 export const speakRecap = internalAction({
-  args: { raceId: v.id("races"), text: v.string() },
-  handler: async (ctx, { raceId, text }) => {
-    if (!env.ASSEMBLYAI_API_KEY || !(await ctx.runMutation(internal.voice.allowRecap, { raceId }))) return null;
+  args: { ...recapArgs, text: v.string() },
+  handler: async (ctx, { raceId, place, text }) => {
+    if (!env.ASSEMBLYAI_API_KEY || !(await ctx.runMutation(internal.voice.allowRecap, { raceId, place }))) return null;
     const recapId = await speak(ctx, text);
     await ctx.runMutation(internal.voice.saveRecap, { raceId, recapId });
     return null;

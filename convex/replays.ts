@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { action, internalMutation, query, type MutationCtx } from "./_generated/server";
-import { limiter } from "./limits";
+import { limiter, placeOf } from "./limits";
 import { casterIdOk, RACE_OVER_MS, raceCalls, raceView } from "./rooms";
 import { casterName } from "./text";
 
@@ -31,6 +31,8 @@ const take = { raceId: v.id("races"), casterId: v.string(), offsetMs: v.number()
 /** Null means this voice may go in. */
 async function objection(ctx: MutationCtx, { raceId, casterId, offsetMs }: { raceId: Id<"races">; casterId: string; offsetMs: number }): Promise<Answer | null> {
   if (!casterIdOk(casterId) || !(Math.abs(offsetMs) <= RACE_OVER_MS)) return "refused";
+  // Voices go in from the podium. Before it, anybody could claim a slot with a call they said was spoken.
+  if (!(await ctx.db.get("races", raceId))?.result) return "refused";
   const there = await ctx.db.query("recordings").withIndex("by_race", (q) => q.eq("raceId", raceId)).take(MAX_VOICES);
   if (there.some((r) => r.casterId === casterId)) return "saved";
   if (there.length >= MAX_VOICES) return "full";
@@ -60,8 +62,10 @@ export const allow = internalMutation({
   handler: async (ctx, mine): Promise<Answer | null> => {
     const no = await objection(ctx, mine);
     if (no) return no;
-    const caster = await limiter.limit(ctx, "recording", { key: mine.casterId });
-    return caster.ok && (await limiter.limit(ctx, "recordingSite")).ok ? null : "refused";
+    if (!(await limiter.limit(ctx, "recording", { key: mine.casterId })).ok) return "refused";
+    const place = await placeOf(ctx);
+    if (place && !(await limiter.limit(ctx, "recordingPlace", { key: `${place}:${mine.raceId}` })).ok) return "refused";
+    return (await limiter.limit(ctx, "recordingSite")).ok ? null : "refused";
   },
 });
 

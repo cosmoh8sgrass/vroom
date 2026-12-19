@@ -1,21 +1,30 @@
 import usePresence from "@convex-dev/presence/react";
 import { useAction, useConvex, useMutation, useQuery } from "convex/react";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { parseCall } from "../../shared/parser";
 import { sound } from "../audio/sound";
 import { casterId, tabId } from "../lib/caster";
 import { serverNow, useClockSet } from "../lib/clock";
+import { recall, remember } from "../lib/storage";
 import { Show, type RaceView, type Snapshot } from "../race/show";
 import { Mic, type Heard, type MicState } from "../voice/mic";
 import { transcriber } from "../voice/transcribe";
-import { Button, EyeIcon, FriendIcon, Link, Logo, MicIcon, SoundButton } from "./bits";
+import { Button, EyeIcon, FriendIcon, Link, Logo, MicIcon, NewTab, ReplayIcon, SoundButton } from "./bits";
 import { Desk } from "./Desk";
+import { podiumCaller } from "./moments";
 import { CaptionBand, Countdown, Result } from "./Overlay";
+import { qr } from "./qr";
+import { keepReplay, keptReplay, visitTrack } from "./trail";
 
 const EMPTY: Snapshot = { phase: "waiting", count: null, caption: null, finishers: [], podiumFor: 0 };
 const PODIUM_SECONDS = 11;
+/** Copying or opening the replay leaves at least this long before this screen moves on. */
+const HOLD_SECONDS = 8;
+/** Set once this browser has made a call, so the ideas stop asking to be pressed. */
+const CALLED_KEY = "called-it:called";
+const TEXT_LINK = "font-bold text-cream underline decoration-2 underline-offset-4 hover:text-milk";
 /** Races that run with nobody calling before the track goes quiet. */
 const IDLE_RACES = 4;
 /** An open mic that nobody calls into switches itself off. */
@@ -39,6 +48,16 @@ export function Track({ code }: { code: string }) {
   useEffect(() => {
     if (view === null) void wake({ code }).then((exists) => setMissing(!exists)).catch(() => undefined);
   }, [view, wake, code]);
+  useEffect(() => visitTrack(code), [code]);
+
+  // Once the next race is on, the last one's replay link would be gone for good.
+  const [onScreen, setOnScreen] = useState<{ id: string; number: number; called: boolean } | null>(null);
+  const [lastCalled, setLastCalled] = useState(() => keptReplay(code));
+  if (view && (onScreen?.id !== view.id || onScreen.called !== view.calls.length > 0)) {
+    if (onScreen?.called && onScreen.id !== view.id) setLastCalled({ id: onScreen.id, number: onScreen.number });
+    setOnScreen({ id: view.id, number: view.number, called: view.calls.length > 0 });
+  }
+  useEffect(() => { if (lastCalled) keepReplay(code, lastCalled); }, [code, lastCalled]);
 
   const [show, setShow] = useState<Show | null>(null);
   const canvas = useCallback((element: HTMLCanvasElement) => {
@@ -66,8 +85,19 @@ export function Track({ code }: { code: string }) {
   /** Races in a row that nobody has called. */
   const idle = useRef(0);
   const lastUseful = useRef(0);
-  const latest = useRef({ show, view, snapshot });
-  useEffect(() => { latest.current = { show, view, snapshot }; });
+  const raceId = view?.id;
+  const [held, setHeld] = useState<{ raceId: string; until: number } | null>(null);
+  const heldUntil = held && held.raceId === raceId ? held.until : 0;
+  /** Seconds into the podium when this screen starts the next race. */
+  const nextAt = Math.max(PODIUM_SECONDS, heldUntil);
+  const hold = () => {
+    if (raceId) setHeld({ raceId, until: Math.max(heldUntil, snapshot.podiumFor + HOLD_SECONDS) });
+  };
+  const latest = useRef({ show, view, snapshot, nextAt });
+  useEffect(() => { latest.current = { show, view, snapshot, nextAt }; });
+
+  const [veteran, setVeteran] = useState(() => recall(CALLED_KEY) !== null);
+  const markCalled = useCallback(() => { remember(CALLED_KEY, "yes"); setVeteran(true); }, []);
 
   /** True if the race took it. */
   const send = useCallback((text: string, source: "voice" | "typed" | "tap", heardMs: number | null = null): boolean => {
@@ -84,6 +114,7 @@ export function Track({ code }: { code: string }) {
     }
     idle.current = 0;
     lastUseful.current = Date.now();
+    markCalled();
     const atMs = Math.max(0, Math.round(show.raceMs));
     if (show.raceMs < 0) tell("Saved for the starting gun.");
     const local = show.addLocal({ text, source, atMs, events, improvised, heardMs });
@@ -96,7 +127,7 @@ export function Track({ code }: { code: string }) {
       else if (answer.status === "over") tell("Just too late. Save it for the next race.");
     });
     return true;
-  }, [call, online, tell]);
+  }, [call, online, tell, markCalled]);
 
   // ---------- microphone ----------
 
@@ -160,7 +191,6 @@ export function Track({ code }: { code: string }) {
   // ---------- your own voice, for the replay ----------
 
   const takes = useRef<Take[]>([]);
-  const raceId = view?.id;
   const over = snapshot.phase === "podium";
   useEffect(() => {
     if (!mic || !show || !raceId || micState !== "live" || over) return;
@@ -186,13 +216,13 @@ export function Track({ code }: { code: string }) {
   useEffect(() => {
     let busy = 0;
     const timer = setInterval(() => {
-      const { show, view, snapshot } = latest.current;
+      const { show, view, snapshot, nextAt } = latest.current;
       if (!show || !view || document.hidden || Date.now() < busy || !online()) return;
       const stale = show.raceMs > 80_000 && snapshot.podiumFor < 2;
       if (snapshot.phase === "podium" && !view.result) {
         busy = Date.now() + 1200;
         void finish({ raceId: view.id as Id<"races"> }).catch(() => undefined);
-      } else if (snapshot.phase === "podium" && (snapshot.podiumFor >= PODIUM_SECONDS || stale)) {
+      } else if (snapshot.phase === "podium" && (snapshot.podiumFor >= nextAt || stale)) {
         if (idle.current >= IDLE_RACES) return setRestingAfter(view.id);
         busy = Date.now() + 2500;
         void nextRace({ code, after: view.number }).catch(() => undefined);
@@ -224,28 +254,45 @@ export function Track({ code }: { code: string }) {
     <main className="relative h-full overflow-hidden bg-sun select-none" onPointerDown={() => { idle.current = 0; }}>
       <h1 className="sr-only">Called It: a race where whatever the commentator says happens</h1>
       <canvas ref={canvas} className="absolute inset-0 size-full" aria-hidden />
-      <header className="absolute inset-x-0 top-0 z-30 flex items-start justify-between p-4 short:p-2.5">
-        <Logo />
-        <div className="flex items-center gap-3.5">
+      <header className="group/head absolute inset-x-0 top-0 z-30 flex items-start justify-between p-4 short:p-2.5">
+        <Logo className="shrink-0" />
+        <div className="flex items-center gap-2.5 sm:gap-3.5">
           {view && <Watching code={code} />}
-          <Invite onCopied={() => tell("Link copied. Anyone who opens it can call this race too.")} />
+          {/* A narrow phone has no room for both. The podium has its own replay button. */}
+          {lastCalled && !over && (
+            <NewTab
+              href={`/replay/${lastCalled.id}`}
+              aria-label={`Watch race ${lastCalled.number} again`}
+              title={`Watch race ${lastCalled.number} again`}
+              className="max-xl:px-3 max-[409px]:group-has-[[data-watching]]/head:hidden"
+            >
+              <ReplayIcon /><span className="max-xl:hidden">Replay of race {lastCalled.number}</span>
+            </NewTab>
+          )}
+          <Invite />
           <SoundButton />
         </div>
       </header>
 
-      <CaptionBand caption={snapshot.caption} talking={talking && snapshot.phase !== "podium"} />
+      <CaptionBand caption={snapshot.caption} talking={talking && snapshot.phase !== "podium"} pictures={view?.pictures} />
       <Countdown count={snapshot.count} />
-      {snapshot.phase !== "podium" && <Desk mic={mic} micState={micState} talking={talking} hint={hint} text={text} setText={setText} onMic={toggleMic} onSend={send} />}
+      {snapshot.phase !== "podium" && <Desk mic={mic} micState={micState} talking={talking} hint={hint} text={text} setText={setText} onMic={toggleMic} onSend={send} firstTime={!veteran} />}
 
-      <Result snapshot={snapshot} recap={view?.recapText ?? null}>
-        <Button tone="tomato" className="px-6 py-3 text-lg" onClick={skip}>
-          {resting ? "Still there? Race again" : `Next race${snapshot.podiumFor < PODIUM_SECONDS ? ` in ${PODIUM_SECONDS - snapshot.podiumFor}` : ""}`}
+      <Result snapshot={snapshot} recap={view?.recapText ?? null} caller={view ? podiumCaller(show, view.calls, snapshot.finishers) : null}>
+        <Button tone="tomato" className="px-6 py-3 text-lg max-sm:px-4 max-sm:text-base" onClick={skip}>
+          {resting ? "Still there? Race again" : `Next race${snapshot.podiumFor < nextAt ? ` in ${nextAt - snapshot.podiumFor}` : ""}`}
         </Button>
         {view && view.calls.length > 0 && (
-          <ShareReplay key={view.id} raceId={view.id} takes={takes} tell={tell} spoken={view.calls.filter((c) => c.source === "voice" && (show?.isMine(c.id) ?? false)).map((c) => c.atMs)} />
+          <>
+            <NewTab href={`/replay/${view.id}`} tone="sun" className="py-3" onClick={hold}><ReplayIcon />Watch the replay</NewTab>
+            <AddVoice key={view.id} raceId={view.id} takes={takes} tell={tell} spoken={view.calls.filter((c) => c.source === "voice" && (show?.isMine(c.id) ?? false)).map((c) => c.atMs)} />
+          </>
         )}
         {micState === "live" && <Button className="py-3 text-tomato!" onClick={toggleMic}><MicIcon className="size-5" />On air</Button>}
-        <Link to="/museum" className="font-bold text-cream underline decoration-2 underline-offset-4 hover:text-milk">Things people called</Link>
+        <div className="flex w-full flex-wrap items-center gap-x-5 gap-y-2 tall:justify-center">
+          {view && view.calls.length > 0 && <CopyReplay key={view.id} raceId={view.id} onCopy={hold} />}
+          <Link to="/museum" className={TEXT_LINK}>Things people called</Link>
+        </div>
         {hint && <p className="w-full text-[15px] text-sun" role="status">{hint}</p>}
       </Result>
     </main>
@@ -259,23 +306,77 @@ function Watching({ code }: { code: string }) {
   const people = usePresence(api.presence, code, tabId, 20_000)?.filter((p) => p.online).length ?? 1;
   if (people < 2) return null;
   return (
-    <span className="sticker-sm inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-2 font-bold text-cream" title={`${people} people on this track`}>
+    <span className="sticker-sm inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-2 font-bold text-cream" title={`${people} people on this track`} data-watching>
       <EyeIcon />{people}
     </span>
   );
 }
 
-function Invite({ onCopied }: { onCopied: () => void }) {
-  const share = async () => {
-    const url = location.href;
-    // Phones have a real share sheet. On a computer it is mostly in the way.
-    if (navigator.share && matchMedia("(pointer: coarse)").matches) await navigator.share({ title: "Called It", text: "Whatever we say happens in this race:", url }).catch(() => undefined);
-    else await navigator.clipboard.writeText(url).then(onCopied, () => window.prompt("Copy this link", url));
+function Invite() {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    addEventListener("pointerdown", away);
+    addEventListener("keydown", escape);
+    return () => { removeEventListener("pointerdown", away); removeEventListener("keydown", escape); };
+  }, [open]);
+  const share = () => {
+    // Phones have a real share sheet. A computer shows a code for the phone next to it.
+    if (navigator.share && matchMedia("(pointer: coarse)").matches) void navigator.share({ title: "Called It", text: "Whatever we say happens in this race:", url: location.href }).catch(() => undefined);
+    else setOpen((was) => !was);
   };
-  return <Button onClick={() => void share()} aria-label="Invite a friend to this track" className="max-sm:px-3"><FriendIcon /><span className="max-sm:hidden short:hidden">Invite</span></Button>;
+  return (
+    <div ref={box} className="relative flex">
+      <Button onClick={share} aria-label="Invite a friend to this track" aria-expanded={open} className="max-lg:px-3"><FriendIcon /><span className="max-lg:hidden short:hidden">Invite</span></Button>
+      {open && <InviteCard url={location.href} />}
+    </div>
+  );
 }
 
-interface ShareProps {
+function InviteCard({ url }: { url: string }) {
+  const code = useMemo(() => {
+    try {
+      return qr(url);
+    } catch {
+      return null;
+    }
+  }, [url]);
+  const [copied, setCopied] = useState(false);
+  const copy = () => void navigator.clipboard.writeText(url).then(() => setCopied(true), () => window.prompt("Copy this link", url));
+  return (
+    <div role="dialog" aria-label="Invite a friend" className="sticker absolute top-full right-0 mt-5 flex w-[250px] flex-col items-center gap-3 rounded-2xl bg-milk p-4 text-center text-ink" style={{ animation: "pop-in 220ms var(--ease-pop)" }}>
+      {code && <QrCode grid={code} />}
+      <p className="text-[15px] leading-snug font-bold text-balance">{code ? "Point your phone here. Whatever you say there happens here." : "Send this link. Whatever they say there happens here."}</p>
+      <Button tone="tomato" onClick={copy}>{copied ? "Link copied" : "Copy the link"}</Button>
+    </div>
+  );
+}
+
+function QrCode({ grid }: { grid: boolean[][] }) {
+  // Scanners need four light modules all round.
+  const n = grid.length + 8;
+  const dark = grid.flatMap((row, y) => row.flatMap((on, x) => (on ? [`M${x + 4} ${y + 4}h1v1h-1z`] : []))).join("");
+  return (
+    <svg viewBox={`0 0 ${n} ${n}`} className="size-[200px] rounded-lg bg-white" shapeRendering="crispEdges" role="img" aria-label="QR code for this track">
+      <path d={dark} fill="#1b1431" />
+    </svg>
+  );
+}
+
+function CopyReplay({ raceId, onCopy }: { raceId: string; onCopy: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    onCopy();
+    const url = `${location.origin}/replay/${raceId}`;
+    void navigator.clipboard.writeText(url).then(() => setCopied(true), () => window.prompt("Copy this link", url));
+  };
+  return <button type="button" className={TEXT_LINK} onClick={copy}>{copied ? "Replay link copied" : "Copy replay link"}</button>;
+}
+
+interface VoiceProps {
   raceId: string;
   takes: { readonly current: Take[] };
   /** When you called something out loud, in race time. */
@@ -283,13 +384,9 @@ interface ShareProps {
   tell: (text: string) => void;
 }
 
-function ShareReplay({ raceId, takes, spoken, tell }: ShareProps) {
+function AddVoice({ raceId, takes, spoken, tell }: VoiceProps) {
   const share = useAction(api.replays.share);
   const [voice, setVoice] = useState<"idle" | "saving" | "saved">("idle");
-  const copy = async () => {
-    const url = `${location.origin}/replay/${raceId}`;
-    await navigator.clipboard.writeText(url).then(() => tell("Replay link copied."), () => window.prompt("Copy this link", url));
-  };
   const addVoice = async () => {
     // The mic may have gone off and on again. Share the stretch with the most calls in it.
     const calls = (t: Take) => spoken.filter((at) => at >= t.fromMs && at <= t.toMs + 3000).length;
@@ -308,10 +405,6 @@ function ShareReplay({ raceId, takes, spoken, tell }: ShareProps) {
       tell("Your voice couldn't be added this time.");
     }
   };
-  return (
-    <>
-      <Button tone="sun" className="py-3" onClick={() => void copy()}>Copy replay link</Button>
-      {spoken.length > 0 && <Button tone="mint" className="py-3" disabled={voice !== "idle"} onClick={() => void addVoice()}>{voice === "saved" ? "Your voice is in it" : voice === "saving" ? "Adding…" : "Put my voice in it"}</Button>}
-    </>
-  );
+  if (spoken.length === 0) return null;
+  return <Button tone="mint" className="py-3" disabled={voice !== "idle"} onClick={() => void addVoice()}>{voice === "saved" ? "Your voice is in it" : voice === "saving" ? "Adding…" : "Put my voice in it"}</Button>;
 }

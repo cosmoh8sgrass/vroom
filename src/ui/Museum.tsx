@@ -3,9 +3,11 @@ import type { FunctionReturnType } from "convex/server";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { RACERS } from "../../shared/cast";
+import { EMOJI } from "../race/emoji";
 import { BODIES } from "../race/racers";
 import { Pen } from "../race/rig";
 import { Link, Logo } from "./bits";
+import { backToTrack } from "./trail";
 
 const FACTS = [["races", "Races"], ["wins", "Wins"], ["falls", "Falls"], ["naps", "Naps"], ["abductions", "Abductions"], ["thingsEaten", "Things eaten"]] as const;
 
@@ -14,11 +16,12 @@ export function Museum() {
   const [data, setData] = useState<FunctionReturnType<typeof api.things.museum>>();
   // Fetched once. Live, it would send the whole wall again for every call anyone makes anywhere.
   useEffect(() => { void convex.query(api.things.museum, {}).then(setData); }, [convex]);
+  const [back] = useState(backToTrack);
   return (
     <main className="min-h-full bg-plum pb-20">
       <header className="flex items-center justify-between gap-4 bg-sun p-4 pb-5">
         <Logo />
-        <Link to="/" className="press sticker-sm rounded-full bg-tomato px-5 py-2.5 font-bold text-milk">Call a race</Link>
+        <Link to={back ? `/r/${back}` : "/"} className="press sticker-sm rounded-full bg-tomato px-5 py-2.5 font-bold text-milk">{back ? "Back to the race" : "Call a race"}</Link>
       </header>
       <div className="mx-auto flex max-w-6xl flex-col gap-14 px-5 pt-10">
         <section className="flex flex-col gap-6">
@@ -30,7 +33,9 @@ export function Museum() {
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-5">
               {data.things.map((t) => (
                 <li key={t.word} className="flex flex-col gap-2">
-                  <div className="sticker-sm aspect-square overflow-hidden rounded-2xl bg-white">{t.url && <img src={t.url} alt={t.word} loading="lazy" className="size-full object-contain" />}</div>
+                  <div className="sticker-sm relative grid aspect-square place-items-center overflow-hidden rounded-2xl bg-white">
+                    {t.url ? <img src={t.url} alt={t.word} loading="lazy" className="size-full object-contain" /> : <StandIn word={t.word} />}
+                  </div>
                   <p className="mt-1 font-display text-[17px] leading-tight text-milk capitalize">{t.word}</p>
                   <p className="-mt-1 text-sm leading-snug text-cream/80">First called by {t.firstCaster}{t.count > 1 ? `, ${t.count} times since` : ""}</p>
                 </li>
@@ -59,6 +64,21 @@ export function Museum() {
         </section>
       </div>
     </main>
+  );
+}
+
+/** Until it is drawn, a thing looks like it does on the track: an emoji, or a crate with its name on. */
+function StandIn({ word }: { word: string }) {
+  const emoji = EMOJI.get(word);
+  return (
+    <>
+      {emoji ? (
+        <span className="text-[clamp(56px,9vw,84px)] leading-none" role="img" aria-label={word}>{emoji}</span>
+      ) : (
+        <span className="grid size-3/5 place-items-center rounded-xl border-4 border-ink bg-[#d9a05b] p-1.5 text-center font-display text-[13px] leading-tight break-words text-ink uppercase" role="img" aria-label={word}>{word}</span>
+      )}
+      <span className="absolute inset-x-0 bottom-2 text-center text-xs font-bold text-ink/55">Not drawn yet</span>
+    </>
   );
 }
 

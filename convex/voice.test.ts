@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
-import { ANNA, BEN, goTo, network, openRoom, RACE_SURELY_OVER_MS, say, settle, setup, watch } from "./test.setup";
+import { ANNA, BEN, goTo, network, openRoom, RACE_SURELY_OVER_MS, say, settle, setup, watch, type T } from "./test.setup";
 
 function assemblyWorks() {
   vi.stubEnv("ASSEMBLYAI_API_KEY", "test");
@@ -28,9 +28,24 @@ test("microphone passes run out for the day before the credit does", async () =>
     if (last === "ok") given++;
     vi.setSystemTime(Date.now() + 1000);
   }
-  expect(given).toBe(500);
+  expect(given).toBe(1200);
   // Not "busy", which tells people to try again in a minute.
   expect(last).toBe("spent");
+});
+
+test("a machine that has used up its passes can't take everyone else's", async () => {
+  const t = setup();
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  const script = t.withRequestMetadata({ ip: "203.0.113.7" });
+  const ask = async (from: T, casterId: string) => await from.mutation(internal.voice.allowMic, { casterId });
+  let given = 0;
+  for (let i = 0; i < 400; i++) {
+    if ((await ask(script, `made-up-browser-${i}`)) === "ok") given++;
+    vi.setSystemTime(Date.now() + 1000);
+  }
+  expect(given).toBe(400);
+  for (let i = 0; i < 200; i++) expect(await ask(script, `another-made-up-browser-${i}`)).toBe("spent");
+  expect(await ask(t.withRequestMetadata({ ip: "198.51.100.4" }), BEN)).toBe("ok");
 });
 
 test("a race people called is summed up out loud, once", async () => {
@@ -47,6 +62,23 @@ test("a race people called is summed up out loud, once", async () => {
   await t.action(internal.voice.speakRecap, { raceId: race.id, text: "again" });
   expect((await watch(t, code)).recapUrl).toBe(spoken);
   expect(await t.run(async (ctx) => (await ctx.db.system.query("_storage").take(5)).length)).toBe(1);
+});
+
+test("one address can't use up the whole site's spoken recaps", async () => {
+  const t = setup();
+  assemblyWorks();
+  const races = [];
+  for (let i = 0; i < 62; i++) races.push((await openRoom(t, `made-up-browser-${i}`)).race);
+  goTo(races[0], 5000);
+  for (const [i, race] of races.entries()) await say(t, race, "Moose falls asleep", { casterId: `made-up-browser-${i}`, source: "typed" });
+  goTo(races[0], RACE_SURELY_OVER_MS);
+  const script = t.withRequestMetadata({ ip: "203.0.113.7" });
+  for (const race of races.slice(0, 61)) await script.mutation(api.rooms.finish, { raceId: race.id });
+  await t.withRequestMetadata({ ip: "198.51.100.4" }).mutation(api.rooms.finish, { raceId: races[61].id });
+  await settle(t);
+  const spoken = await t.run(async (ctx) => (await ctx.db.query("races").take(100)).map((r) => r.recapId !== undefined));
+  expect(spoken.slice(0, 61).filter(Boolean)).toHaveLength(60);
+  expect(spoken[61]).toBe(true);
 });
 
 test("a race nobody called costs nothing", async () => {

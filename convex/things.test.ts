@@ -1,6 +1,8 @@
 import { expect, test, vi } from "vitest";
+import { planHouse } from "../shared/house";
 import { api, internal } from "./_generated/api";
 import { ANNA, BEN, goTo, network, openRoom, say, settle, setup, watch, type T } from "./test.setup";
+import { casterName } from "./text";
 
 const MINUTE_MS = 60_000;
 const picture = () => new Blob(["a drawing"], { type: "image/webp" });
@@ -34,15 +36,16 @@ test("shouting a new thing gets it drawn, shown in the race and hung in the muse
   const t = setup();
   tregWorks();
   const code = await shout(t, "Kevin is hit by a piano");
-  expect((await watch(t, code)).pictures).toEqual([{ word: "piano", status: "drawing", url: null }]);
+  const piano = async () => (await watch(t, code)).pictures.find((p) => p.word === "piano");
+  expect(await piano()).toEqual({ word: "piano", status: "drawing", url: null });
   await settle(t);
-  expect((await watch(t, code)).pictures).toEqual([{ word: "piano", status: "ready", url: expect.stringMatching(/^http/) }]);
+  expect(await piano()).toEqual({ word: "piano", status: "ready", url: expect.stringMatching(/^http/) });
   expect((await t.query(api.things.museum, {})).things).toEqual([
     { word: "piano", firstCaster: expect.any(String), count: 1, url: expect.stringMatching(/^http/) },
   ]);
 });
 
-test("the museum only hangs finished pictures", async () => {
+test("the museum hangs finished pictures first, then the things still waiting for one, newest first", async () => {
   const t = setup();
   await t.run(async (ctx) => {
     const imageId = await ctx.storage.store(picture());
@@ -51,7 +54,28 @@ test("the museum only hangs finished pictures", async () => {
     await ctx.db.insert("things", { ...row, word: "anvil", status: "drawing" });
     await ctx.db.insert("things", { ...row, word: "shark", status: "failed" });
   });
-  expect((await t.query(api.things.museum, {})).things.map((r) => r.word)).toEqual(["piano"]);
+  const { things } = await t.query(api.things.museum, {});
+  expect(things.map((r) => [r.word, r.url === null])).toEqual([["piano", false], ["shark", true], ["anvil", true]]);
+});
+
+test("a thing called while nothing can be drawn still hangs in the museum, with the first caller's name", async () => {
+  const t = setup();
+  await shout(t, "Kevin is hit by a piano");
+  await shout(t, "Crab is hit by a piano", BEN);
+  expect((await t.query(api.things.museum, {})).things).toEqual([{ word: "piano", firstCaster: casterName(ANNA), count: 2, url: null }]);
+});
+
+test("pictures drawn before anyone visits show in the races the house caster calls", async () => {
+  const t = setup();
+  const { code, race } = await openRoom(t);
+  await t.run(async (ctx) => await ctx.db.patch("races", race.id, { seed: 7 }));
+  const props = planHouse(7).flatMap((c) => c.events.flatMap((e) => (e.thing ? [e.thing] : [])));
+  expect(props).toContain("shark");
+  await t.run(async (ctx) => {
+    const imageId = await ctx.storage.store(picture());
+    await ctx.db.insert("things", { word: "shark", status: "ready", imageId, firstCaster: "The house", count: 0, attempts: 1, lastAttemptAt: 0 });
+  });
+  expect((await watch(t, code)).pictures).toContainEqual({ word: "shark", status: "ready", url: expect.stringMatching(/^http/) });
 });
 
 test("a thing that is already drawn is never paid for again", async () => {
@@ -126,7 +150,7 @@ test("a missing key doesn't use up a thing's chances of ever being drawn", async
   const t = setup();
   await shout(t, "Kevin is hit by a piano");
   await settle(t);
-  expect(await thing(t, "piano")).toBeNull();
+  expect(await thing(t, "piano")).toMatchObject({ status: "failed", attempts: 0 });
   tregWorks();
   await shout(t, "Kevin is hit by a piano");
   await settle(t);
@@ -141,7 +165,7 @@ test("one browser can only have so many pictures drawn an hour", async () => {
     await shout(t, `Kevin is hit by a ${word}`);
     vi.advanceTimersByTime(15_000);
   }
-  const drawn = async () => await t.run(async (ctx) => (await ctx.db.query("things").take(50)).length);
+  const drawn = async () => await t.run(async (ctx) => (await ctx.db.query("things").take(50)).filter((r) => r.attempts > 0).length);
   expect(await drawn()).toBe(12);
   await shout(t, `Kevin is hit by a ${words.at(-1)}`, BEN);
   expect(await drawn()).toBe(13);
@@ -151,5 +175,4 @@ test("only words from the list can reach the picture service", async () => {
   const t = setup();
   tregWorks();
   await expect(t.mutation(internal.things.prepare, { words: ["a naked prime minister"] })).rejects.toThrow("not on the list");
-  expect(await t.query(api.things.houseProps, { words: ["a naked prime minister", "banana"] })).toEqual([{ word: "banana", status: "failed", url: null }]);
 });

@@ -4,6 +4,7 @@ import { api } from "../../convex/_generated/api";
 import { sound } from "../audio/sound";
 import { Show, type RaceView, type Snapshot } from "../race/show";
 import { Button, Link, Logo, SoundButton } from "./bits";
+import { podiumCaller } from "./moments";
 import { CaptionBand, Countdown, Result } from "./Overlay";
 
 const EMPTY: Snapshot = { phase: "waiting", count: null, caption: null, finishers: [], podiumFor: 0 };
@@ -79,7 +80,7 @@ export function Replay({ raceId }: { raceId: string }) {
           <Link to="/" className="press sticker rounded-full bg-tomato px-7 py-4 font-display text-xl text-milk">Call your own race</Link>
         </div>
       )}
-      <Result snapshot={snapshot} recap={replay?.race.recapText ?? null}>
+      <Result snapshot={snapshot} recap={replay?.race.recapText ?? null} caller={replay ? podiumCaller(show, replay.race.calls as RaceView["calls"], snapshot.finishers) : null}>
         <Link to="/" className="press sticker-sm rounded-full bg-tomato px-6 py-3 text-lg font-bold text-milk">Call your own race</Link>
         <Button className="py-3" onClick={play}>Watch again</Button>
       </Result>

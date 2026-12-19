@@ -179,6 +179,48 @@ const LINES: [said: string, happens: string[]][] = [
   ["The track splits in half.", ["Earthquake!"]],
   ["Confetti everywhere!", ["Confetti!"]],
   ["The sun explodes.", ["Everyone explodes"]],
+  // Lines that used to do the opposite, or hit the wrong runner
+  ["Kevin won't finish", ["Kevin drops back"]],
+  ["kevin cannot win", ["Kevin drops back"]],
+  ["No more snow.", ["The sky clears"]],
+  ["there is no rain", ["The sky clears"]],
+  ["everyone falls asleep except kevin", ["Everyone but Kevin falls asleep"]],
+  ["all of them except the crab trip", ["Everyone but Crab falls over"]],
+  ["everyone except kevin and grandma explodes", ["Everyone but Kevin and Grandma explodes"]],
+  ["Grandma kicks everyone but the pigeon", ["Grandma wallops everyone but Pigeon"]],
+  ["Moose trips over Kevin", ["Moose falls over"]],
+  ["Toast slips on the crab", ["Toast falls over"]],
+  ["Grandma is giving Kevin one tight slap", ["Grandma wallops Kevin"]],
+  ["Grandma gives Kevin a clip round the ear", ["Grandma wallops Kevin"]],
+  ["Kevin got one tight slap from Grandma", ["Grandma wallops Kevin"]],
+  ["Kevin is beaten by Grandma", ["Grandma overtakes Kevin"]],
+  ["Kevin gets beaten up by Grandma", ["Grandma wallops Kevin"]],
+  ["Grandma took a lift from Moose", ["Grandma jumps on Moose"]],
+  ["Kevin trips and moves backwards", ["Kevin falls over", "Kevin runs the wrong way"]],
+  ["Grandma pinches Kevin's cheeks", ["Grandma wallops Kevin"]],
+  ["Moose eats Kevin's chips", ["Moose gobbles chips"]],
+  ["Kevin rides Grandma's tractor", ["Kevin rides a tractor"]],
+  ["moose eats kevins chips", ["Moose gobbles chips"]],
+  ["Grandma throws Kevin's hat at Moose", ["Grandma throws a hat at Moose"]],
+  ["grandma gives kevin flowers", ["Kevin grabs a flower"]],
+  ["give grandma boots", ["Grandma puts on boots"]],
+  ["give everyone hats", ["Everyone puts on a hat"]],
+  ["Oh no, Grandma!", ["Grandma panics"]],
+  ["uh oh kevin", ["Kevin panics"]],
+  ["C'mon, Kevin!", ["Kevin speeds up"]],
+  ["a tornado picks up the crab", ["Crab takes off"]],
+  ["a hurricane blows kevin away", ["Kevin takes off"]],
+  ["toast gets blown away", ["Toast takes off"]],
+  ["a spaceship beams up the moose", ["Moose is taken by aliens"]],
+  ["moose and toast are neck and neck", ["Moose chases Toast"]],
+  ["grandma is pulling away", ["Grandma goes for the lead"]],
+  ["kevin is closing the gap", ["Kevin speeds up"]],
+  ["moose is fading fast", ["Moose drops back"]],
+  ["the pigeon swoops past kevin", ["Pigeon overtakes Kevin"]],
+  ["Kevin is 10 feet tall", ["Kevin goes giant"]],
+  ["the track is slippery", ["It snows"]],
+  ["oil on the track", ["It snows"]],
+  ["nobody move", ["Everyone stops dead"]],
 ];
 
 describe("commentary becomes events", () => {
@@ -214,8 +256,12 @@ test("one breath can't flood the race", () => {
   expect(parseCall(said).events).toHaveLength(4);
 });
 
-test("'does not' stops the thing from happening", () => {
-  expect(parseCall("Kevin does not fall asleep").events.some((e) => e.effect === "sleep")).toBe(false);
+test("'does not', 'won't' and 'cannot' stop the thing from happening", () => {
+  const lines = [
+    ["Kevin does not fall asleep", "sleep"], ["Pigeon cannot fly", "fly"], ["grandma cannot jump", "jump"], ["The moose won't budge", "lead"],
+    ["Grandma won't wake up", "lead"], ["Kevin won't fall over", "lead"], ["Kevin won't fall over", "trip"],
+  ];
+  for (const [said, effect] of lines) expect(parseCall(said).events.map((e) => e.effect), said).not.toContain(effect);
 });
 
 test("only allow-listed words are ever treated as things", () => {

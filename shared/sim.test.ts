@@ -40,6 +40,15 @@ describe("the race", () => {
     expect(end.finishers.length).toBeGreaterThanOrEqual(3);
   });
 
+  test("a race left on screen after a lone winner stays drawable to the last tick", () => {
+    const naps = Array.from({ length: 60 }, (_, i) => call(i + 1, "everybody falls asleep"));
+    const kevin = [...Array.from({ length: 3 }, (_, i) => call(i * 4 + 1, "everybody falls asleep")), ...Array.from({ length: 12 }, (_, i) => call(i * 4 + 13, "everyone falls asleep but Kevin takes the lead"))];
+    for (const [seed, calls] of [[5, naps], [1, kevin]] as const) {
+      const end = new RaceSim(seed, calls).advanceTo(Infinity);
+      expect(end.racers.every((r) => Number.isFinite(r.x) && Number.isFinite(r.speed))).toBe(true);
+    }
+  });
+
   test("a jetpack moves you up and a nap moves you back", () => {
     let up = 0;
     let down = 0;
@@ -62,6 +71,12 @@ describe("the race", () => {
     expect(tripped.racers[before[5]].move?.id).toBe("sleep");
   });
 
+  test("'everyone except Kevin' leaves Kevin out of it", () => {
+    const state = at(new RaceSim(9, [call(12, "everyone falls asleep except Kevin and the crab")]), 12.5);
+    expect(state.racers.map((r) => r.move?.id ?? null)).toEqual(["sleep", "sleep", "sleep", "sleep", null, null]);
+    expect(state.moments.filter((m) => m.type === "sleep").map((m) => m.who).sort()).toEqual([0, 1, 2, 3]);
+  });
+
   test("'Kevin wins' really puts Kevin in front", () => {
     for (let seed = 0; seed < 30; seed++) {
       const state = at(new RaceSim(seed, [call(12, "Kevin takes the lead")]), 16.5);
@@ -79,6 +94,13 @@ describe("the race", () => {
       const moments = at(new RaceSim(3, [call(0, "Moose falls asleep", first), call(0, "Moose explodes", second)]), 1).moments;
       expect(moments.filter((m) => m.who === 0).map((m) => m.type).slice(0, 2)).toEqual(["sleep", "explode"]);
     }
+  });
+
+  test("a fourth kind of weather pushes out only the oldest", () => {
+    const sky = (said: string[]) => at(new RaceSim(3, said.map((s, i) => call(i + 1, s))), said.length + 0.5).world.map((w) => w.id);
+    expect(sky(["it's raining", "the lights go out", "disco time", "it's windy"])).toEqual(["night", "disco", "wind"]);
+    expect(sky(["confetti!", "the lights go out", "disco time", "it's windy"])).toEqual(["confetti", "night", "disco", "wind"]);
+    expect(sky(["it's raining", "the lights go out", "disco time", "it's raining"])).toEqual(["night", "disco", "rain"]);
   });
 
   test("calls after the finish change nothing", () => {

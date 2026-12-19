@@ -1,0 +1,76 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { RACERS } from "../../shared/cast";
+import { parseCall } from "../../shared/parser";
+import { standings, TICKS_PER_SECOND } from "../../shared/sim";
+import type { Camera } from "./camera";
+import { Show, type RaceView } from "./show";
+
+// The browser, as far as a race needs one: a canvas that draws nothing, and frames that come when the test says.
+const nothing: unknown = new Proxy(function () {}, {
+  get: (_, key) => (key === "then" ? undefined : key === Symbol.toPrimitive ? () => 0 : key === "data" ? new Uint8ClampedArray(64 * 64 * 4) : key === "width" || key === "height" ? 64 : nothing),
+  apply: () => nothing,
+  set: () => true,
+});
+let next: FrameRequestCallback | null = null;
+beforeEach(() => {
+  vi.stubGlobal("document", { createElement: () => nothing, addEventListener: () => undefined, hidden: false });
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { next = callback; return 1; });
+  vi.stubGlobal("cancelAnimationFrame", () => undefined);
+});
+
+const race = (calls: RaceView["calls"] = []): RaceView => ({ id: "race", number: 1, seed: 7, startsAt: 0, result: null, recapText: null, recapUrl: null, calls, pictures: [] });
+
+/** A show on a screen of this size, with a race clock the test moves. */
+function open(w: number, h: number) {
+  let ms = -3500;
+  let at = 0;
+  const canvas = { clientWidth: w, clientHeight: h, width: 0, height: 0, getContext: () => nothing } as unknown as HTMLCanvasElement;
+  const show = new Show(canvas, () => ms);
+  show.load(race());
+  return {
+    show,
+    /** Play frames this far apart until the race clock reaches `until`. */
+    play(until: number, every = 1000 / 60) {
+      while (ms < until) {
+        ms += every;
+        at += every;
+        next!(at);
+      }
+    },
+    get ms() { return ms; },
+  };
+}
+
+describe("show", () => {
+  it("keeps the camera up with the race at four frames a second", () => {
+    /** Where the leader is on screen, once a second. */
+    const leader = (fps: number) => {
+      const screen = open(390, 844);
+      const camera = (screen.show.stage as unknown as { camera: Camera }).camera;
+      return [3, 4, 5, 6, 7, 8, 9, 10].map((second) => {
+        screen.play(second * 1000, 1000 / fps);
+        const state = screen.show.stage.state;
+        return camera.screen(state.racers[standings(state)[0]].x);
+      });
+    };
+    const slow = leader(4);
+    leader(60).forEach((x, i) => expect(Math.abs(slow[i] - x)).toBeLessThan(390 * 0.15));
+  });
+
+  it("corrects the podium when a late call changes who finished where", () => {
+    const screen = open(1440, 900);
+    while (screen.show.snapshot.phase !== "podium") screen.play(screen.ms + 100);
+    const before = screen.show.snapshot.finishers;
+    // Somebody else's call, said just before the third runner crossed, arrives after this screen put up the podium.
+    const third = screen.show.stage.state.racers[before[2]];
+    const text = `${RACERS[third.id].name} falls asleep`;
+    const atMs = Math.round((third.finishedAt! / TICKS_PER_SECOND) * 1000) - 300;
+    screen.show.load(race([{ id: "late", casterName: "Pat", text, source: "typed", atMs, events: parseCall(text).events, improvised: false, heardMs: null }]));
+    screen.play(screen.ms + 5000);
+    const after = screen.show.stage.state.finishers.slice(0, 3);
+    expect(after).not.toEqual(before);
+    expect(screen.show.snapshot.finishers).toEqual(after);
+  });
+});

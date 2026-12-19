@@ -9,16 +9,40 @@ const filesKept = async (t: T) => await t.run(async (ctx) => (await ctx.db.syste
 /** A finished race that Anna called out loud and Ben only typed into. */
 async function finishedRace(t: T, aloud = [ANNA]) {
   const { race } = await openRoom(t);
-  goTo(race, 5000);
-  for (const casterId of aloud) await say(t, race, "Moose slips on a banana", { casterId, source: "voice" });
+  // Far enough apart that nobody's call is taken for another mic hearing the same words.
+  for (const [i, casterId] of aloud.entries()) {
+    goTo(race, 5000 + i * 3500);
+    await say(t, race, "Moose slips on a banana", { casterId, source: "voice" });
+  }
   await say(t, race, "Kevin falls asleep", { casterId: BEN, source: "typed" });
   goTo(race, RACE_SURELY_OVER_MS);
   await t.mutation(api.rooms.finish, { raceId: race.id });
   const recordings = async () => (await t.query(api.replays.get, { raceId: race.id }))!.recordings;
-  const share = async (casterId: string, { audio = voice(), type = "audio/webm", offsetMs = 1200 } = {}) =>
-    await t.action(api.replays.share, { raceId: race.id, casterId, audio, type, offsetMs });
+  const share = async (casterId: string, { audio = voice(), type = "audio/webm", offsetMs = 1200, from = t } = {}) =>
+    await from.action(api.replays.share, { raceId: race.id, casterId, audio, type, offsetMs });
   return { race, recordings, share };
 }
+
+test("nobody can add a voice before the race is over", async () => {
+  const t = setup();
+  const { race } = await openRoom(t);
+  goTo(race, 5000);
+  await say(t, race, "Moose slips on a banana", { source: "voice" });
+  expect(await t.action(api.replays.share, { raceId: race.id, casterId: ANNA, audio: voice(), type: "audio/webm", offsetMs: 0 })).toBe("refused");
+  expect(await filesKept(t)).toBe(0);
+});
+
+test("one machine can hold at most half the voices in a replay", async () => {
+  const t = setup();
+  const casters = ["a", "b", "c", "d", "e"].map((x) => `${x}-secret-browser-id`);
+  const { recordings, share } = await finishedRace(t, casters);
+  const script = t.withRequestMetadata({ ip: "203.0.113.7" });
+  const answers: string[] = [];
+  for (const casterId of casters.slice(0, 4)) answers.push(await share(casterId, { from: script }));
+  expect(answers).toEqual(["saved", "saved", "saved", "refused"]);
+  expect(await share(casters[4], { from: t.withRequestMetadata({ ip: "198.51.100.4" }) })).toBe("saved");
+  expect(await recordings()).toHaveLength(4);
+});
 
 test("a replay link shows nothing until the race has a result", async () => {
   const t = setup();

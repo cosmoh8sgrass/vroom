@@ -1,3 +1,4 @@
+import { sound } from "../audio/sound";
 import { Resampler, Segmenter } from "./segmenter";
 import { MicUnavailable, type Transcriber } from "./transcribe";
 
@@ -25,18 +26,27 @@ const WORKLET = `registerProcessor("tap", class extends AudioWorkletProcessor {
 
 const problem = (error: unknown): MicState => (error instanceof MicUnavailable && error.reason !== "off" ? error.reason : "unavailable");
 
+/** How long a phrase waits for the answer to the one before it. */
+const IN_TURN_MS = 1500;
+/** A microphone muted this long has been taken away, not just hiccuped. */
+const MUTED_MS = 2000;
+
+interface Phrase { abort: AbortController; result: Promise<string>; quietSince: number }
+
 export class Mic {
   state: MicState = "off";
   private stream: MediaStream | null = null;
   private context: AudioContext | null = null;
   private segmenter = new Segmenter();
-  private current: { abort: AbortController; result: Promise<string>; quietSince: number } | null = null;
+  private current: Phrase | null = null;
+  /** Settles once the latest phrase has been handed over. */
+  private handed: Promise<unknown> = Promise.resolve();
   private pending = 0;
   private speaking = false;
   private recorder: MediaRecorder | null = null;
   private starting = 0;
 
-  constructor(private readonly transcriber: Transcriber, private readonly on: Listeners) {}
+  constructor(private readonly transcriber: Pick<Transcriber, "ready" | "transcribe">, private readonly on: Listeners) {}
 
   get level(): number {
     return this.state === "live" ? this.segmenter.level : 0;
@@ -44,6 +54,7 @@ export class Mic {
 
   private set(state: MicState): void {
     this.state = state;
+    sound.setRecording(state === "asking" || state === "live");
     this.on.state(state);
   }
 
@@ -89,9 +100,18 @@ export class Mic {
     this.segmenter = new Segmenter();
     this.stream = stream;
     this.context = context;
-    // A phone call or a locked screen pauses it for good. Better off than "on air" and deaf.
-    context.onstatechange = () => { if (this.context === context && context.state !== "running") this.stop(); };
-    stream.getAudioTracks()[0]?.addEventListener("ended", () => this.stop());
+    // Better off, and saying why, than "on air" and deaf.
+    const lost = (state: MicState) => {
+      if (this.stream !== stream) return;
+      this.stop();
+      this.set(state);
+    };
+    // A phone call or a locked screen pauses it for good.
+    context.onstatechange = () => { if (context.state !== "running") lost("unavailable"); };
+    const track = stream.getAudioTracks()[0];
+    track?.addEventListener("ended", () => lost("missing"));
+    // Another app took it, or a mute switch. Devices also mute for a moment when they hiccup.
+    track?.addEventListener("mute", () => setTimeout(() => { if (track.muted) lost("unavailable"); }, MUTED_MS));
     this.set("live");
   }
 
@@ -134,26 +154,30 @@ export class Mic {
         this.speaking = false;
         const phrase = this.current;
         this.current = null;
-        if (phrase) void this.deliver(phrase);
+        if (phrase) this.deliver(phrase);
         this.tell();
       }
     }
   }
 
-  private async deliver({ result, quietSince }: { result: Promise<string>; quietSince: number }): Promise<void> {
+  private deliver({ result, quietSince }: Phrase): void {
     this.pending++;
-    try {
-      const text = await result;
-      if (text) this.on.heard({ text, heardMs: Math.round(performance.now() - quietSince) });
-    } catch (error) {
-      if (error instanceof MicUnavailable) {
-        this.stop();
-        this.set(problem(error));
-      } else this.on.trouble(error);
-    } finally {
-      this.pending--;
-      this.tell();
-    }
+    // Answers can overtake each other, and "he" means whoever was named last. A stuck one only holds the rest so long.
+    const turn = Promise.race([this.handed, new Promise((done) => setTimeout(done, IN_TURN_MS))]);
+    this.handed = (async () => {
+      try {
+        const [text] = await Promise.all([result, turn]);
+        if (text) this.on.heard({ text, heardMs: Math.round(performance.now() - quietSince) });
+      } catch (error) {
+        if (error instanceof MicUnavailable) {
+          this.stop();
+          this.set(problem(error));
+        } else this.on.trouble(error);
+      } finally {
+        this.pending--;
+        this.tell();
+      }
+    })().catch(() => undefined);
   }
 
   // ---------- a recording of your own voice, kept on this device unless you share it ----------

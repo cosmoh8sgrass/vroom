@@ -1,10 +1,12 @@
 import { RACERS } from "../../shared/cast";
-import { RaceSim, standings, TICKS_PER_SECOND, TRACK_LENGTH, type Moment, type Prop, type RacerState, type Status, type TimedCall } from "../../shared/sim";
+import { RaceSim, standings, tickOf, TICKS_PER_SECOND, TRACK_LENGTH, type Moment, type Prop, type RacerState, type Status, type TimedCall } from "../../shared/sim";
 import { act, left, since, spring, type Act } from "./acting";
+import { Camera } from "./camera";
 import { Particles, type Bit } from "./particles";
 import { BODIES } from "./racers";
 import { box, CREAM, ellipse, INK, Pen, SKY, star, SUN, TOMATO, type Ctx, type Pose } from "./rig";
 import { Scenery, type View } from "./scenery";
+import { Sharpness } from "./sharpness";
 import { Stickers, thingHeight, type PictureView } from "./stickers";
 
 const CALM: Pose = { t: 0.9, phase: 0, stride: 0, air: false, arms: "down", eyes: "open", mouth: "smile" };
@@ -18,6 +20,9 @@ const COMIC: Partial<Record<Moment["type"], string>> = {
 const SHAKES: Partial<Record<Moment["type"], number>> = { explode: 13, drop: 11, zap: 9, kick: 7, earthquake: 16, storm: 8, trip: 4, tripOver: 5, fight: 6, giant: 7 };
 /** A racer on the phone has to say something. */
 const PHONE = ["CAN'T TALK", "YES, MUM", "I'M AT WORK", "WHO IS THIS?", "NEW PHONE", "ON MUTE"];
+
+/** A name over a runner's head, in screen pixels. */
+interface Tag { id: number; x: number; y: number; w: number; size: number; loud: number; off: boolean; ground: number }
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const ease = (u: number) => { const n = clamp(u, 0, 1); return n * n * (3 - 2 * n); };
@@ -36,11 +41,11 @@ export class Stage {
   private sim = new RaceSim(1, []);
   private seed = 1;
   private view: View = { w: 1, h: 1, cam: 0, ppu: 8, top: 1, bottom: 2, slant: 0, t: 0 };
-  private units = 160;
+  private camera = new Camera(this.view);
   private dpr = 1;
-  private sharpest = 2;
-  /** Seconds of late frames lately. */
-  private late = 0;
+  private sharpness = new Sharpness();
+  /** Tick of a call made on this screen, until it lands. */
+  private ownTick = -1;
   /** Positions one tick ago, to draw smoothly between ticks. */
   private before = RACERS.map(() => 0);
   /** Leftover distance after a rewind, which melts away instead of snapping. */
@@ -60,24 +65,20 @@ export class Stage {
     this.pen = new Pen(this.c);
   }
 
-  /** A phone that can't keep up gets fewer pixels, which is hard to see, instead of a race that stutters, which isn't. */
-  private keepUp(dt: number): void {
-    this.late = dt > 0.028 ? this.late + dt : Math.max(0, this.late - dt * 2);
-    if (this.late < 1.5 || this.dpr <= 1) return;
-    this.late = 0;
-    this.sharpest = Math.max(1, this.dpr * 0.7);
-    this.resize(this.view.w, this.view.h);
-  }
-
   resize(w: number, h: number): void {
-    this.dpr = Math.min(window.devicePixelRatio || 1, this.sharpest);
+    this.dpr = Math.min(window.devicePixelRatio || 1, this.sharpness.ceiling);
     this.canvas.width = Math.round(w * this.dpr);
     this.canvas.height = Math.round(h * this.dpr);
     const tall = h > w * 1.1;
     const v = this.view;
-    // The desk under the track needs a fixed number of pixels, however small the window is.
-    const bottom = tall ? h * 0.665 : h <= 480 ? h - 80 : Math.max(h * 0.66, h - 196);
-    Object.assign(v, { w, h, top: h * (tall ? 0.36 : 0.41), bottom, slant: tall ? 0.5 : 0.72 });
+    // The call desk (src/ui/Desk.tsx) needs a fixed number of pixels however small the window is: one row when
+    // the window is short or wide, and on a narrow phone a stack of mic, words, box and ideas, taller where the
+    // words take more lines. Measured; change them together with the desk.
+    const desk = h <= 480 ? 80 : w >= 768 ? 196 : w < 375 ? 312 : w < 480 ? 288 : 267;
+    const bottom = h <= 480 ? h - desk : Math.min(tall ? h * 0.665 : Math.max(h * 0.66, h - 196), h - desk - 4);
+    // Lanes too thin to see a runner in are worse than stands that get squeezed.
+    const top = Math.min(h * (tall ? 0.36 : 0.41), bottom - 6 * 22);
+    Object.assign(v, { w, h, top, bottom, slant: tall ? 0.5 : 0.72 });
     this.pen = new Pen(this.c);
     this.scenery.resize(v.top * (tall ? 0.115 : 0.135), this.dpr);
   }
@@ -91,7 +92,8 @@ export class Stage {
     this.landed.clear();
     this.particles.clear();
     this.podium = null;
-    this.view.cam = -this.view.w * 0.3;
+    this.ownTick = -1;
+    this.camera.reset();
   }
 
   setCalls(calls: TimedCall[]): void {
@@ -111,9 +113,14 @@ export class Stage {
     this.stickers.update(pictures);
   }
 
+  /** A late call can still change the order after the podium is up; the steps stay where they are. */
   showPodium(finishers: number[] | null): void {
-    if (!finishers) this.podium = null;
-    else if (!this.podium) this.podium = { finishers, since: performance.now() };
+    this.podium = finishers ? { finishers, since: this.podium?.since ?? performance.now() } : null;
+  }
+
+  /** A call made on this screen. When it lands the camera pushes in on whoever it names, so you know it was you. */
+  ownCall(atMs: number): void {
+    this.ownTick = tickOf({ atMs });
   }
 
   /** Yellow edge on whoever was just named. */
@@ -129,7 +136,7 @@ export class Stage {
   }
 
   frame(raceMs: number, dt: number): void {
-    this.keepUp(dt);
+    if (this.sharpness.frame(dt, this.dpr)) this.resize(this.view.w, this.view.h);
     const { c, view: v } = this;
     v.t += dt;
     const exact = Math.max(0, (raceMs * TICKS_PER_SECOND) / 1000);
@@ -166,6 +173,15 @@ export class Stage {
       c.scale(1 + wobble * 0.0016, 1 + wobble * 0.0016);
       c.translate(-v.w / 2 + Math.sin(v.t * 71) * wobble * 0.6, -v.h / 2 + Math.cos(v.t * 83) * wobble * 0.5);
     }
+    const punch = this.camera.zoom;
+    if (punch.scale > 1.001) {
+      // Kept away from the edges, so a runner still coming into view doesn't drag the picture off the screen,
+      // and pinned to the ground line, so the near lanes never slide under the desk.
+      const fx = clamp(this.camera.screen(this.shown[punch.id]) + this.lane(punch.id).x, v.w * 0.2, v.w * 0.8);
+      c.translate(fx, v.bottom);
+      c.scale(punch.scale, punch.scale);
+      c.translate(-fx, -v.bottom);
+    }
     this.scenery.back(c, v, s.world);
     this.scenery.track(c, v, s.world);
     this.scenery.arch(c, v);
@@ -181,16 +197,17 @@ export class Stage {
       return a;
     });
     const order = s.racers.map((r) => r.id).sort((a, b) => a + acts[a].lane + (s.racers[a].move?.id === "piggyback" ? 0.2 : 0) - b - acts[b].lane - (s.racers[b].move?.id === "piggyback" ? 0.2 : 0));
+    const tags = this.tags(acts);
     for (const id of order) {
       for (const prop of s.props) if (prop.lane === id) this.drawProp(prop, now);
       this.drawRacer(s.racers[id], acts[id], now, dt);
-      if (this.glow[id] <= 0) this.drawTag(s.racers[id], acts[id]);
+      if (this.glow[id] <= 0) this.drawTag(tags[id]);
     }
     this.drawFights(s.racers, acts, now);
     this.particles.step(dt);
     this.particles.draw(c, v.cam);
-    for (const id of order) if (this.glow[id] > 0) this.drawTag(s.racers[id], acts[id]);
-    this.scenery.front(c, v, s.world, now);
+    for (const id of order) if (this.glow[id] > 0) this.drawTag(tags[id]);
+    this.scenery.front(c, v, s.world, now, this.still);
     c.restore();
     if (s.world.some((w) => w.id === "confetti") || s.finishers.length > 0) this.rain(dt);
     if (this.podium) this.drawPodium();
@@ -200,25 +217,10 @@ export class Stage {
   // ---------- camera and layout ----------
 
   private moveCamera(dt: number, raceMs: number): void {
-    const v = this.view;
     const s = this.sim.state;
-    const base = clamp(v.w / 7.6, 92, 215);
-    const xs = s.racers.map((r) => this.shown[r.id] + this.lane(r.id).x / v.ppu);
-    // Everyone who is leading, or has just had something happen to them, stays in view.
-    const order = standings(s);
-    const busy = s.racers.filter((r) => this.glow[r.id] > 0.2 || (r.move && r.move.id !== "scared")).map((r) => xs[r.id]);
-    const must = [xs[order[0]], xs[order[1]], xs[order[2]], ...busy];
-    const high = Math.max(...must);
-    const low = Math.max(Math.min(...must), high - base * 1.15);
-    const want = clamp(high - low + base * 0.42, base * 0.8, base * 1.4);
-    const k = 1 - Math.exp(-dt * 1.6);
-    this.units += (want - this.units) * k;
-    v.ppu = v.w / this.units;
-    const middle = Math.min((high + low) / 2, TRACK_LENGTH + 8);
-    const aim = raceMs < 0 || s.tick === 0 ? -this.units * 0.3 : middle - this.units * 0.47;
-    const goal = aim * v.ppu;
-    const far = Math.abs(goal - v.cam) > v.w;
-    v.cam = far ? goal : v.cam + (goal - v.cam) * (1 - Math.exp(-dt * 4.5));
+    const xs = s.racers.map((r) => this.shown[r.id] + this.lane(r.id).x / this.view.ppu);
+    const busy = s.racers.map((r) => this.glow[r.id] > 0.2 || (r.move !== null && r.move.id !== "scared"));
+    this.camera.follow(xs, standings(s), busy, raceMs >= 0 && s.tick > 0, dt);
   }
 
   private lane(id: number): { x: number; y: number; scale: number } {
@@ -785,7 +787,17 @@ export class Stage {
   private burst(m: Moment): void {
     this.shake = Math.max(this.shake, SHAKES[m.type] ?? 0);
     if (m.who === undefined || m.who < 0) return;
-    if (m.type !== "finish") this.highlight(m.who);
+    if (m.type !== "finish") {
+      this.highlight(m.who);
+      this.camera.name(m.who);
+    }
+    if (m.type !== "finish" && m.tick === this.ownTick) {
+      this.ownTick = -1;
+      if (!this.still) {
+        this.camera.punch(m.who);
+        this.shake = Math.max(this.shake, 5);
+      }
+    }
     const place = (id: number) => {
       const spot = this.lane(id);
       return { x: this.shown[id] * this.view.ppu + spot.x, y: spot.y, scale: spot.scale };
@@ -810,19 +822,46 @@ export class Stage {
 
   // ---------- labels, progress strip and podium ----------
 
-  private drawTag(r: RacerState, a: Act): void {
+  /** Where every name tag goes this frame. */
+  private tags(acts: Act[]): Tag[] {
     const { c, view: v } = this;
-    c.textAlign = "center";
-    c.textBaseline = "middle";
-    const spot = this.lane(r.id + a.lane);
-    const x = (this.shown[r.id] + a.along) * v.ppu - v.cam + spot.x + a.dx * spot.scale;
-    const name = RACERS[r.id].name;
-    const loud = clamp(this.glow[r.id] / 0.4, 0, 1);
-    if (x < -20 || x > v.w + 20) {
+    const tags = this.sim.state.racers.map((r): Tag => {
+      const a = acts[r.id];
+      const spot = this.lane(r.id + a.lane);
+      const x = (this.shown[r.id] + a.along) * v.ppu - v.cam + spot.x + a.dx * spot.scale;
+      const loud = clamp(this.glow[r.id] / 0.4, 0, 1);
+      const size = clamp(12 * spot.scale, 9, 15) * (1 + loud * 0.4);
+      c.font = `${size}px "Dela Gothic One"`;
+      const tall = -BODIES[r.id].top[1] * a.sy * (Math.abs(a.angle) > 1 ? 0.62 : 1);
+      const y = spot.y - (Math.max(tall, 40) + Math.max(a.lift, 0) + 20) * spot.scale;
+      return { id: r.id, x, y, w: c.measureText(RACERS[r.id].name).width + size, size, loud, off: x < -20 || x > v.w + 20, ground: spot.y };
+    });
+    // Runners side by side in next-door lanes, like everyone on the slanted start line, would have one
+    // name printed over the other: slide each pair apart just far enough.
+    const shown = tags.filter((t) => !t.off).sort((a, b) => a.x - b.x || b.id - a.id);
+    for (let pass = 0; pass < 4; pass++) {
+      for (let i = 0; i < shown.length; i++) {
+        for (let j = i + 1; j < shown.length; j++) {
+          const [p, q] = [shown[i], shown[j]];
+          if (Math.abs(p.y - q.y) >= (p.size + q.size) * 0.8 + 2) continue;
+          const overlap = (p.w + q.w) / 2 + 4 - (q.x - p.x);
+          if (overlap <= 0) continue;
+          p.x -= overlap / 2;
+          q.x += overlap / 2;
+        }
+      }
+    }
+    return tags;
+  }
+
+  private drawTag(tag: Tag): void {
+    const { c, view: v } = this;
+    const { x, y, size, w, loud } = tag;
+    if (tag.off) {
       // Somebody dropped off the screen: show who, and which way.
       const ahead = x > v.w;
       const bx = ahead ? v.w - 30 : 30;
-      const by = spot.y - 24;
+      const by = tag.ground - 24;
       c.fillStyle = INK;
       c.beginPath();
       c.arc(bx, by, 21, 0, 7);
@@ -830,20 +869,18 @@ export class Stage {
       c.lineTo(bx + (ahead ? 16 : -16), by - 11);
       c.lineTo(bx + (ahead ? 16 : -16), by + 11);
       c.fill();
-      c.drawImage(this.face(r.id), bx - 18, by - 18, 36, 36);
+      c.drawImage(this.face(tag.id), bx - 18, by - 18, 36, 36);
       return;
     }
-    const size = clamp(12 * spot.scale, 9, 15) * (1 + loud * 0.4);
     c.font = `${size}px "Dela Gothic One"`;
-    const w = c.measureText(name).width + size;
-    const tall = -BODIES[r.id].top[1] * a.sy * (Math.abs(a.angle) > 1 ? 0.62 : 1);
-    const y = spot.y - (Math.max(tall, 40) + Math.max(a.lift, 0) + 20) * spot.scale;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
     c.fillStyle = loud > 0.5 ? SUN : "rgba(27,20,49,.86)";
     c.beginPath();
     c.roundRect(x - w / 2, y - size * 0.8, w, size * 1.6, size * 0.6);
     c.fill();
     c.fillStyle = loud > 0.5 ? INK : CREAM;
-    c.fillText(name, x, y + 1);
+    c.fillText(RACERS[tag.id].name, x, y + 1);
   }
 
   /** A round portrait, painted once. */
@@ -878,11 +915,14 @@ export class Stage {
   private drawStrip(raceMs: number): void {
     const { c, view: v } = this;
     const tall = v.h > v.w * 1.1;
-    const small = v.w < 720;
-    const x0 = small ? 34 : v.w * 0.3;
-    const x1 = small ? v.w - 40 : v.w * 0.7;
-    const y = small ? (tall ? 84 : 66) : v.h <= 480 ? 30 : 40;
-    const size = small ? 27 : 34;
+    // Held sideways the caption takes the row under the header, so the strip shares the header,
+    // between the logo and the buttons (with room for the eye that counts who is watching).
+    const short = v.h <= 480;
+    const small = v.w < 720 && !short;
+    const x0 = small ? 34 : Math.max(170, v.w * 0.3);
+    const x1 = small ? v.w - 40 : Math.min(v.w * 0.7, v.w - 230);
+    const y = short ? 30 : small ? (tall ? 84 : 66) : 40;
+    const size = v.w < 720 ? 27 : 34;
     c.strokeStyle = INK;
     c.lineCap = "round";
     c.lineWidth = 14;

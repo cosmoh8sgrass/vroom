@@ -11,7 +11,7 @@ const KEYTERMS = [
 ];
 
 /** Swap the pass this long before it runs out, so no phrase ever waits for a new one. */
-const RENEW_MS = 60_000;
+const RENEW_MS = 20_000;
 
 export type Pass = { status: "ok"; token: string; lastsMs: number } | { status: "busy" | "spent" | "off" };
 

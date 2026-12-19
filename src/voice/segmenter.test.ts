@@ -59,6 +59,15 @@ describe("cutting speech into phrases", () => {
     expect(sent).toBeGreaterThan(13);
   });
 
+  test("when the five second cut lands in a breath, nothing already sent goes again", () => {
+    // A softer moment earlier on would be the best place to cut, if the breath hadn't already sent everything before it.
+    const said = [hiss(300), tone(3900, 0.2), new Float32Array(RATE * 0.06), tone(580, 0.2), hiss(300), tone(800, 0.2), hiss(600)];
+    const events = listen(...said);
+    expect(kinds(events)).toBe("start pause end start pause end");
+    const sent = events.reduce((n, e) => n + (e.type === "pause" ? e.audio.length : 0), 0);
+    expect(sent).toBeLessThan(said.reduce((n, part) => n + part.length, 0));
+  });
+
   test("switching the mic off mid-sentence still sends what was said", () => {
     const s = new Segmenter();
     s.push(hiss(300));
@@ -67,9 +76,10 @@ describe("cutting speech into phrases", () => {
   });
 });
 
-test.each([48_000, 44_100, 16_000])("a %i Hz microphone becomes 16 kHz", (rate) => {
+test.each([48_000, 44_100, 16_000, 12_000, 11_025, 8_000])("a %i Hz microphone becomes 16 kHz", (rate) => {
   const r = new Resampler(rate);
-  let n = 0;
-  for (let i = 0; i < rate; i += 128) n += r.push(new Float32Array(Math.min(128, rate - i)).fill(0.5)).length;
-  expect(Math.abs(n - RATE)).toBeLessThanOrEqual(1);
+  const out: number[] = [];
+  for (let i = 0; i < rate; i += 128) out.push(...r.push(new Float32Array(Math.min(128, rate - i)).fill(0.5)));
+  expect(Math.abs(out.length - RATE)).toBeLessThanOrEqual(1);
+  expect(out.every((v) => v === 0.5)).toBe(true);
 });

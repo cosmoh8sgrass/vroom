@@ -33,6 +33,15 @@ describe("opening a track", () => {
     expect(answers).toContain("limited");
     expect((await t.mutation(api.rooms.create, { casterId: BEN })).status).toBe("ok");
   });
+
+  test("one machine making up ids can't use up everyone else's tracks", async () => {
+    const t = setup();
+    const script = t.withRequestMetadata({ ip: "203.0.113.7" });
+    const answers: string[] = [];
+    for (let i = 0; i < 120; i++) answers.push((await script.mutation(api.rooms.create, { casterId: `made-up-browser-${i}` })).status);
+    expect(answers.filter((s) => s === "ok")).toHaveLength(30);
+    expect((await t.withRequestMetadata({ ip: "198.51.100.4" }).mutation(api.rooms.create, { casterId: BEN })).status).toBe("ok");
+  });
 });
 
 describe("calling the race", () => {
@@ -114,9 +123,47 @@ describe("calling the race", () => {
     expect(answers.filter((s) => s === "ok")).toHaveLength(15);
     expect(answers.at(-1)).toBe("limited");
     expect((await watch(t, code)).calls).toHaveLength(15);
-    expect((await say(t, race, "Kevin falls over", { casterId: BEN })).status).toBe("ok");
+    expect((await say(t, race, "Crab falls over", { casterId: BEN })).status).toBe("ok");
     goTo(race, 15_000);
     expect((await say(t, race, "Kevin falls over")).status).toBe("ok");
+  });
+
+  test("one machine making up ids can't take more than half a race", async () => {
+    const t = setup();
+    const { race } = await openRoom(t);
+    goTo(race, 5000);
+    const script = t.withRequestMetadata({ ip: "203.0.113.7" });
+    const answers: string[] = [];
+    for (let i = 0; i < 14; i++) {
+      for (let j = 0; j < 15; j++) answers.push((await say(script, race, "Kevin falls over", { casterId: `made-up-browser-${i}`, source: "typed" })).status);
+    }
+    expect(answers.filter((s) => s === "ok")).toHaveLength(100);
+    expect((await say(t.withRequestMetadata({ ip: "198.51.100.4" }), race, "Crab falls asleep", { casterId: BEN })).status).toBe("ok");
+  });
+
+  test("two open mics hearing the same words make it happen once", async () => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    goTo(race, 5000);
+    expect((await say(t, race, "Moose explodes")).status).toBe("ok");
+    // The other phone heard it a moment earlier, and in its own words.
+    goTo(race, 5300);
+    expect((await say(t, race, "the moose blows up!", { casterId: BEN, atMs: 4900 })).status).toBe("heard");
+    // Typed on purpose, or said again later, it is a call of its own.
+    expect((await say(t, race, "Moose explodes", { casterId: BEN, source: "typed" })).status).toBe("ok");
+    goTo(race, 9000);
+    expect((await say(t, race, "Moose explodes", { casterId: BEN })).status).toBe("ok");
+    expect((await watch(t, code)).calls.map((c) => c.atMs)).toEqual([5000, 5300, 9000]);
+  });
+
+  test("everyone but one runner is kept, and isn't taken for the same call without the exception", async () => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    goTo(race, 5000);
+    expect((await say(t, race, "everyone explodes")).status).toBe("ok");
+    goTo(race, 5500);
+    expect((await say(t, race, "everyone explodes except kevin", { casterId: BEN })).status).toBe("ok");
+    expect((await watch(t, code)).calls[1].events).toEqual([expect.objectContaining({ effect: "explode", except: [5] })]);
   });
 
   test("a full race says so instead of blaming the caster", async () => {
@@ -244,11 +291,11 @@ test("a browser's secret id never comes back out", async () => {
   const { code, race } = await openRoom(t);
   goTo(race, 5000);
   const called = await say(t, race, "Kevin is hit by a piano");
-  const saved = await t.action(api.replays.share, { raceId: race.id, casterId: ANNA, audio: new ArrayBuffer(8), type: "audio/webm", offsetMs: 0 });
   const imageId = await t.run(async (ctx) => await ctx.storage.store(new Blob(["piano"], { type: "image/webp" })));
   await t.mutation(internal.things.drawn, { word: "piano", imageId });
   goTo(race, RACE_SURELY_OVER_MS);
   await t.mutation(api.rooms.finish, { raceId: race.id });
+  const saved = await t.action(api.replays.share, { raceId: race.id, casterId: ANNA, audio: new ArrayBuffer(8), type: "audio/webm", offsetMs: 0 });
 
   const live = await watch(t, code);
   const old = await t.query(api.replays.get, { raceId: race.id });
@@ -269,7 +316,8 @@ test("without API keys the game still plays and nothing outside is contacted", a
   const seen = await watch(t, code);
   expect(seen.result).not.toBeNull();
   expect(seen.recapText).not.toBeNull();
-  expect(seen.pictures).toEqual([{ word: "banana", status: "failed", url: null }]);
+  expect(seen.pictures).toContainEqual({ word: "banana", status: "failed", url: null });
+  expect(seen.pictures.every((p) => p.url === null)).toBe(true);
   expect(network).not.toHaveBeenCalled();
 });
 

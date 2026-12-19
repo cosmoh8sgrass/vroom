@@ -29,6 +29,18 @@ test("a script can't invent a crowd without end, and a full track still fits", a
   await expect((async () => { for (let i = 104; i < 400; i++) await beat(i); })()).rejects.toThrow();
 });
 
+test("one machine can't fake a crowd or push the real tabs out of it", async () => {
+  const t = setup();
+  const { code } = await openRoom(t);
+  const beat = async (from: T, i: number) =>
+    await from.mutation(api.presence.heartbeat, { roomId: code, userId: `tab-${i}`, sessionId: `session-${i}`, interval: 20_000 });
+  const script = t.withRequestMetadata({ ip: "203.0.113.7" });
+  let taken = 0;
+  for (let i = 0; i < 200; i++) await beat(script, i).then(() => taken++, () => undefined);
+  expect(taken).toBe(40);
+  await expect(beat(t.withRequestMetadata({ ip: "198.51.100.4" }), 999)).resolves.toMatchObject({ roomToken: expect.any(String) });
+});
+
 test("nobody can join a track that doesn't exist, or with a name big enough to break the crowd list", async () => {
   const t = setup();
   const { code } = await openRoom(t);

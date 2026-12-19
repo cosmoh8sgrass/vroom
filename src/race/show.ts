@@ -3,6 +3,7 @@ import { allCalls, HOUSE_LINES, INTRO_LINE, WINNER_LINES, type HouseCall } from 
 import { TICKS_PER_SECOND, type TimedCall } from "../../shared/sim";
 import { sfxForEffect, type SfxName } from "../audio/sfx";
 import { sound } from "../audio/sound";
+import { echoes } from "../lib/echo";
 import { Stage } from "./stage";
 import type { PictureView } from "./stickers";
 
@@ -60,7 +61,6 @@ const PODIUM_LATEST_MS = 5500;
 /** How long one of our spoken lines can still come back in through a microphone. */
 const ECHO_MS = 8000;
 const CLOCK_SLACK_TICKS = TICKS_PER_SECOND / 4;
-const words = (text: string): string[] => text.toLowerCase().match(/[a-z']+/g) ?? [];
 const house = new Map<string, string>(HOUSE_LINES.map((l) => [l.key, l.text]));
 
 /** Runs one race on one canvas: live, or again as a replay. */
@@ -182,6 +182,7 @@ export class Show {
     const id = `local-${crypto.randomUUID()}`;
     this.pending.push({ ...call, id, casterName: "You", serverId: null, addedAt: Date.now() });
     this.mine.add(id);
+    this.stage.ownCall(call.atMs);
     this.refresh();
     return id;
   }
@@ -205,12 +206,8 @@ export class Show {
     const now = this.raceMs;
     const spoken = this.timeline.flatMap((c) => (isHouse(c) && c.atMs <= now && now - c.atMs < ECHO_MS ? [house.get(c.key)!] : []));
     if (now < ECHO_MS) spoken.push(INTRO_LINE.text);
-    if (this.podiumAt !== null) spoken.push(...WINNER_LINES.map((l) => l.text), ...(this.race?.recapText?.split(/(?<=[.!])\s+/) ?? []));
-    const heard = words(text);
-    return spoken.some((line) => {
-      const all = words(line);
-      return heard.length > 0 && heard.filter((w) => all.includes(w)).length >= Math.max(2, Math.max(heard.length, all.length) * 0.7);
-    });
+    if (this.podiumAt !== null) spoken.push(...WINNER_LINES.map((l) => l.text), ...(this.race?.recapText ? [this.race.recapText] : []));
+    return echoes(text, spoken);
   }
 
   isMine(id: string): boolean {
@@ -219,7 +216,8 @@ export class Show {
 
   private loop = (at: number): void => {
     this.frameId = requestAnimationFrame(this.loop);
-    const dt = Math.min(0.05, (at - this.last) / 1000 || 0.016);
+    // The real time between frames, or a slow or throttled page has a camera that falls behind the race.
+    const dt = Math.min(1, (at - this.last) / 1000 || 0.016);
     this.last = at;
     const race = this.race;
     if (!race) return;
@@ -276,12 +274,16 @@ export class Show {
     const first = state.racers[state.finishers[0]].finishedAt!;
     const over = ms - (first / TICKS_PER_SECOND) * 1000;
     if (over < (state.finishers.length < 3 ? PODIUM_LATEST_MS : PODIUM_AFTER_MS)) return;
+    const finishers = state.finishers.slice(0, 3);
     if (this.podiumAt === null) {
       this.podiumAt = ms;
-      const finishers = state.finishers.slice(0, 3);
       this.stage.showPodium(finishers);
       this.update({ phase: "podium", finishers, caption: null });
       if (this.race!.calls.length === 0) this.speak(`win-${finishers[0]}`);
+    } else if (finishers.join() !== this.snapshot.finishers.join()) {
+      // A call from another screen can still be on its way when the podium goes up, and change the past.
+      this.stage.showPodium(finishers);
+      this.update({ finishers });
     }
     if (this.race!.recapUrl && !this.spoken.has("recap") && ms - this.podiumAt < 8000) {
       this.spoken.add("recap");

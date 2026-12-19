@@ -199,10 +199,13 @@ export class RaceSim {
         r.x += r.speed;
         continue;
       }
-      const slot = Math.floor(s.tick / 45);
-      const part = (s.tick % 45) / 45;
+      // The table only reaches MAX_TICK, and making it longer would reshuffle every stored race,
+      // so a race left on screen after the result keeps the last wobble.
       const row = this.wobble[r.id];
-      const natural = row[slot] * (1 - part) + row[slot + 1] * part;
+      const last = row.length - 1;
+      const slot = Math.min(Math.floor(s.tick / 45), last);
+      const part = (s.tick % 45) / 45;
+      const natural = row[slot] * (1 - part) + row[Math.min(slot + 1, last)] * part;
       const band = clamp(((average - r.x) / TRACK_LENGTH) * 0.9, -0.1, 0.13);
       let mul = r.move ? r.move.mul : 1;
       for (const look of r.looks) mul *= look.mul;
@@ -293,7 +296,10 @@ export class RaceSim {
     if (isWorld(effect)) {
       if (effect === "clear") s.world = [];
       else {
-        s.world = s.world.filter((w) => w.id !== effect && !(effect !== "confetti" && w.id !== "confetti" && s.world.length > 2));
+        // Three kinds of weather at once at most, and confetti is not weather.
+        const rest = s.world.filter((w) => w.id !== effect);
+        const weather = rest.filter((w) => w.id !== "confetti");
+        s.world = effect !== "confetti" && weather.length > 2 ? rest.filter((w) => w !== weather[0]) : rest;
         s.world.push({ id: effect, mul: 1, from: s.tick, until: s.tick + seconds(effect === "slowmo" ? 4 : effect === "earthquake" ? 2.5 : effect === "confetti" ? 4 : 9) });
       }
       if (effect === "earthquake") for (const r of this.resolve(EVERYONE)) if (random() < 0.6) this.setMove(r, "trip", 0, 0.9 + random() * 0.8);
@@ -305,16 +311,17 @@ export class RaceSim {
       s.moments.push({ tick: s.tick, type: effect });
       return;
     }
+    const pick = (target: number | undefined) => this.resolve(target).filter((r) => !event.except?.includes(r.id));
     if (effect === "spawn") {
       if (!thing) return;
-      const near = this.resolve(event.who)[0];
+      const near = pick(event.who)[0];
       if (near) this.spawn(thing, size, near);
       s.moments.push({ tick: s.tick, type: "spawn", who: near?.id, thing });
       return;
     }
-    const targets = this.resolve(event.who);
+    const targets = pick(event.who);
     for (const r of targets) {
-      const others = event.other === undefined ? [] : this.resolve(event.other).filter((o) => o !== r);
+      const others = event.other === undefined ? [] : pick(event.other).filter((o) => o !== r);
       if (event.other !== undefined && others.length === 0) continue;
       s.moments.push({ tick: s.tick, type: effect, who: r.id, other: others[0]?.id, thing });
       if (others.length > 0) for (const o of others) this.applyPair(event, r, o);

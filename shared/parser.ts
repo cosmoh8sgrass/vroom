@@ -17,7 +17,8 @@ export interface ParseResult {
   improvised: boolean;
 }
 
-type Entity = { type: "racer"; who: number } | { type: "thing"; thing: string; size?: "giant" | "tiny" };
+/** `owns` is Kevin in "Kevin's chips": he only owns the thing that comes next. */
+type Entity = { type: "racer"; who: number; owns?: boolean } | { type: "thing"; thing: string; size?: "giant" | "tiny" };
 interface Token { start: number; end: number; entity: Entity }
 
 const ALIAS = new Map(RACERS.flatMap((r) => r.aliases.map((a): [string, number] => [a, r.id])));
@@ -43,7 +44,7 @@ const MISHEARD_SUBJECT: Record<string, string> = {
   seven: "kevin", heaven: "kevin", cabin: "kevin", given: "kevin", moves: "moose", news: "moose", region: "pigeon", vision: "pigeon", legion: "pigeon", religion: "pigeon",
 };
 const SUBJECT = new RegExp(`(^|[,.;:!?] ?|\\b(?:the|and|then|no|now|when|while|but|so|that) )(${Object.keys(MISHEARD_SUBJECT).join("|")})(?= ([a-z]+))`, "g");
-const DOES = /^(?:is|has|was|gets?|got|will|(?!(?:his|its|this|us|as|times|seconds|minutes|hours|days|laps|racers|people|things|guys)$)[a-z]{2,}(?:s|ed))$/;
+const DOES = /^(?:is|has|was|gets?|got|will|(?!(?:his|its|this|us|as|times|seconds|minutes|hours|days|laps|racers|people|things|guys|backwards|forwards|towards|upwards|downwards|sideways|onwards|always)$)[a-z]{2,}(?:s|ed))$/;
 
 /** What people say for something the picture list knows by another name. */
 const SPOKEN_THINGS = new Map<string, string>(
@@ -62,6 +63,7 @@ const SQUASHED = new Map([...THINGS.keys()].map((name): [string, string] => [nam
 // Figures of speech, put plainly before anything looks for racers or things in
 // them: nobody wants to see a tire when Kevin gets a flat one.
 const PLAINLY: [RegExp, string][] = [
+  [/\bu+h+ o+h+\b/g, "no"],
   [/\b(?:u+m+|u+h+|e+r+m*|h+m+|a+h+|oo*h+|wow|haha\w*|lol|you know|i mean|ladies and gentlemen|boys and girls|out of (?:nowhere|the blue)|i (?:can't|cannot|cant) believe(?: it)?)\b/g, " "],
   [/\b(?:really|very|absolutely|totally|completely|suddenly|just|literally|actually|basically|kind of|sort of|kinda|sorta|quite|extremely|incredibly|immediately|finally|definitely|somehow|unexpectedly|randomly|accidentally|secretly|now|again|instantly|please)\b/g, " "],
   [/(\b(?:is|are|was|gets?|getting|goes|'s)) (?:so|too|all)(?= )/g, "$1"],
@@ -73,13 +75,14 @@ const PLAINLY: [RegExp, string][] = [
   [/\braining cats and dogs\b/g, "raining"],
   [/\b(?:never|won't|wont|can't|cant|cannot|can not|couldn't|doesn't|don't|refuses to) (?:stops?|quits?) (?=\w+ing\b)/g, "keeps "],
   [/\b(?:never|won't|wont|can't|cant|cannot|doesn't|don't|isn't|is not|refuses to) (?:be stopped|stop(?:s|ping)?|quits?|giv(?:es?|ing) up|slow(?:s|ing)?(?: down)?)\b/g, "keeps going"],
+  [/\b(?:won't|wont|will not|cannot|can't|cant|is not going to|isn't going to|will never) (?:finish|make it|win)\b/g, "gives up"],
+  [/\b(?:won't|wont|will not) (?:budge|move)\b/g, "refuses to move"],
   [/\bwhy (?:doesn't|don't|won't|can't|isn't)\b/g, "why"],
   [/\b(?:leav(?:es?|ing)|left) (?:everyone|everybody|them all|them|the (?:rest|others|pack|field))(?: \w+)? (?:behind|in the dust|for dead|standing)\b/g, "takes the lead"],
   [/\b(?:overtak(?:es?|ing|en)|overtook|pass(?:es|ed|ing)?|beats?|(?:ahead|in front) of) (?:everyone|everybody|them all|all of them|the (?:rest|others|pack|field|lot))(?: else)?\b/g, "takes the lead"],
   [/\b(?:steals the show|takes the cake|by a (?:nose|mile|whisker|hair|head))\b/g, "wins"],
   [/\b(?:hits?|slams?(?: on)?|hit) the brakes?\b/g, "stops"],
   [/\b(?:hits?|steps? on|floors?) (?:the |it on the )?(?:gas|accelerator|pedal)\b|\bpedal to the metal\b/g, "speeds up"],
-  [/\b(everyone|everybody) (?:except(?: for)?|but|other than|apart from) (?:the )?\w+/g, "$1"],
   [/\b(?:goes|go|going|went|runs|has|needs) to (?:go to )?(?:the )?(?:toilet|bathroom|loo)\b/g, "takes a bathroom break"],
   [/\b(?:goes|go|going|went) to bed\b/g, "falls asleep"],
   [/\b(beats?|knocks?|knocked|runs?|ran) ((?:the )?\w+) (up|over|out|down)\b/g, "$1 $3 $2"],
@@ -87,6 +90,7 @@ const PLAINLY: [RegExp, string][] = [
   [/^(?:(?:oh|no|and|but) )*wait\b(?! for)/g, " "],
   [/\bgets? on (\w+)(?:'s)? nerves\b/g, "annoys $1"],
   [/\b(?:isn't|is not|not|stops?) moving\b/g, "stops"],
+  [/\bnobody moves?\b/g, "everyone stops"],
   [/\b(?:is|are) tied(?: with)?(?! (?:up|to)\b)/g, "level with"],
   [/\bnothing but\b/g, " "],
   [/\brock (?:and|n) roll\b|\brock music\b/g, "music"],
@@ -117,22 +121,22 @@ const be = "(?:is|are|was|were|gets?|got|been|being|getting|has been|have been)"
 const RELATIONS: [Voice, RegExp][] = [
   ["become", /\b(?:turn(?:s|ed|ing)? (?:in)?to|becom(?:es?|ing)|became|transform(?:s|ed|ing)? (?:in)?to|morph(?:s|ed|ing)? (?:in)?to|evolv(?:es?|ed|ing) into|(?:has|have) always been|(?:is |are )?(?:disguised|dressed(?: up)?) (?:as|like)|dress(?:es)? (?:up )?(?:as|like)|(?:looks?|acts?|looking|acting) like|(?:pretends?|wants?) to be|thinks? (?:he|she|it)(?:'s| is)|identif(?:y|ies) as)\b/g],
   ["love", /\b(?:(?:fall(?:s|ing|en)?|fell|is|are) (?:madly |deeply |hopelessly )?in love(?: with)?|lov(?:es?|ed|ing)|propos(?:es?|ed|ing) to|fancies|has a crush on|flirt(?:s|ed|ing)? with)\b/g],
-  ["overtake", /\b(?:overtak(?:es?|ing|en)|overtook|pass(?:es|ed|ing)?(?: by)?|fl(?:ies|ew|ying) past|(?:zoom|storm|cruis|race|speed|blast|run|whizz?|sail|go|walk)(?:s|es|ed|ing)? past|went past|sped past|ran past|(?:(?:is|gets?|got|goes|pulls?|pulled|pulling|moves?) )?(?:way |just )?(?:ahead|in front) of|beat(?:s|ing)?(?! up)|(?:tak(?:es?|ing)|steals?|snatches) the lead from|outruns?|wins? against|defeats?)\b/g],
+  ["overtake", /\b(?:overtak(?:es?|ing|en)|overtook|pass(?:es|ed|ing)?(?: by)?|fl(?:ies|ew|ying) past|(?:zoom|storm|cruis|race|speed|blast|run|whizz?|sail|go|walk|swoop|barg)(?:s|es|ed|ing)? (?:straight |right )?past|went past|sped past|ran past|(?:(?:is|gets?|got|goes|pulls?|pulled|pulling|moves?) )?(?:way |just )?(?:ahead|in front) of|beat(?:s|ing|en)?(?! up)|(?:tak(?:es?|ing)|steals?|snatches) the lead from|outruns?|wins? against|defeats?)\b/g],
   ["jumpOver", /\b(?:(?:jump|leap|hop|vault|fly|flie|climb)(?:s|ed|ing)? (?:right |straight |clean )?over|leapfrogs?|hurdl(?:es?|ed|ing))\b/g],
   ["tripOver", /\b(?:trip(?:s|ped|ping)? (?:over|on)|slip(?:s|ped|ping)? (?:\w+ )?(?:on|over)|slid(?:es?|ing) on|stumbl(?:es?|ed|ing) (?:over|on)|fall(?:s|ing|en)? (?:over|off)|fell (?:over|off)|(?:crash|run|smash|slam|bump|walk|bang|drive|ride|swerve|dive|plough|bash|fly|flie)(?:s|es|ed|d|ning|ing|med|ming)? (?:\w+ )?(?:into|through)|ran (?:\w+ )?into|drove into|step(?:s|ped|ping)? (?:on|in)|charg(?:es?|ed|ing) (?:at|into)|collid(?:es?|ed|ing) with|fall(?:s|ing|en)? (?:in|into|onto)|fell (?:in|into|onto))\b/g],
   ["swap", /\b(?:swap(?:s|ped|ping)?(?: places| positions| spots| bodies| heads)?(?: with)?|switch(?:es|ed|ing)?(?: places| positions| bodies)?(?: with)?|trad(?:es?|ed|ing) (?:places|bodies)(?: with)?)\b/g],
-  ["chase", /\b(?:chas(?:es?|ed|ing)(?: after)?|hunt(?:s|ed|ing)?(?: down)?|pursu(?:es?|ed|ing)|stalk(?:s|ed|ing)?|follow(?:s|ed|ing)?|goes after|(?:run|runs|running|ran|hide|hides|hiding) (?:away )?from|flees?(?: from)?|escap(?:es?|ed|ing)(?: from)?|on (?:his|her|its|their) tail|(?:is |are )?(?:catch(?:es|ing)?|caught) up (?:to|with)|gain(?:s|ing)? on|clos(?:es|ing) in on|behind|(?:is )?level with|rac(?:es?|ing) (?:against|with)|(?:is|are) after)\b/g],
+  ["chase", /\b(?:chas(?:es?|ed|ing)(?: after)?|hunt(?:s|ed|ing)?(?: down)?|pursu(?:es?|ed|ing)|stalk(?:s|ed|ing)?|follow(?:s|ed|ing)?|goes after|(?:run|runs|running|ran|hide|hides|hiding) (?:away )?from|flees?(?: from)?|escap(?:es?|ed|ing)(?: from)?|on (?:his|her|its|their) tail|(?:is |are )?(?:catch(?:es|ing)?|caught) up (?:to|with)|gain(?:s|ing)? on|clos(?:es|ing) in on|behind|(?:is |are )?level(?: with)?|rac(?:es?|ing) (?:against|with)|(?:is|are) after)\b/g],
   // Before "eat", so a bee that bites is after Kevin rather than having him for lunch.
   ["hit", /\b(?:peck(?:s|ed|ing)?(?: at)?|stings?|stung|attack(?:s|ed|ing)?|maul(?:s|ed|ing)?|bites?|biting|bitten|bit|scratch(?:es|ed|ing)?)\b/g],
   ["eat", /\b(?:eat(?:s|en|ing)?|ate|drink(?:s|ing)?|drank|munch(?:es|ed|ing)?(?: on)?|devour(?:s|ed|ing)?|swallow(?:s|ed|ing)?|gobbl(?:es?|ed|ing)(?: up| down)?|snack(?:s|ed|ing)? on|sip(?:s|ped|ping)?|chug(?:s|ged|ging)?|down(?:s|ed) a|stop(?:s|ped|ping)? for|nibbl(?:es?|ed|ing)(?: on)?|chew(?:s|ed|ing)?(?: on)?|scoff(?:s|ed|ing)?|inhal(?:es?|ed|ing)|lick(?:s|ed|ing)?|tast(?:es?|ed|ing)|consum(?:es?|ed|ing)|slurp(?:s|ed|ing)?)\b/g],
   ["throw", /\b(?:throw(?:s|n|ing)?|threw|hurl(?:s|ed|ing)?|lob(?:s|bed|bing)?|chuck(?:s|ed|ing)?|toss(?:es|ed|ing)?|fling(?:s|ing)?|flung|launch(?:es|ed|ing)?|fir(?:es?|ed|ing)(?= )|shoot(?:s|ing)?|shot|pelt(?:s|ed|ing)?|sling(?:s|ing)?|slung|spit(?:s|ting)?|pour(?:s|ed|ing)?|dump(?:s|ed|ing)?|yeet(?:s|ed|ing)?)\b/g],
-  ["carry", /\b(?:hold(?:s|ing)?(?! hands)|held(?! hands)|carr(?:ies|y|ied|ying)|wav(?:es?|ed|ing)|swing(?:s|ing)?|juggl(?:es?|ed|ing)|pet(?:s|ting)?|pull(?:s|ed|ing)? out|whips? out|play(?:s|ed|ing)?(?: with| on)?|us(?:es?|ed|ing)|balanc(?:es?|ed|ing)|lift(?:s|ed|ing)?|drag(?:s|ged|ging)?|lays?|laid|mak(?:es?|ing)|made|builds?|built|bak(?:es?|ed|ing))\b/g],
-  ["ride", /\b(?:rid(?:es?|ing|den)(?: on| in)?|rode(?: on| in)?|driv(?:es?|ing|en)|drove|(?:hop|jump|leap|climb)(?:s|t|ed|ing|ped|ping)? (?:on|in|aboard)(?:to)?|(?:get|gets|getting|got|sits?|sat|sitting|stands?|standing|is|are|was) (?:on top of|inside|on|in|onto|into)(?= (?:(?:an?|the|his|her|its|their|my|some) )?(?:\w+ )?\uE000)|board(?:s|ed|ing)?|hijack(?:s|ed|ing)?|mount(?:s|ed|ing)?|pilot(?:s|ed|ing)?|steer(?:s|ed|ing)?|fl(?:ies|y|ew|ying) (?:an?|the|his|her|in an?|on an?|in the|on the)(?= (?:\w+ )?\uE000)|piggybacks?(?: on)?|gets? a (?:lift|ride) (?:from|on|with|in)|surf(?:s|ed|ing)?(?: on)?|(?:takes?|took) (?:an?|the)(?= (?:\w+ )?\uE000))\b/g],
+  ["carry", /\b(?:hold(?:s|ing)?(?! hands)|held(?! hands)|carr(?:ies|y|ied|ying)|wav(?:es?|ed|ing)|swing(?:s|ing)?|juggl(?:es?|ed|ing)|pet(?:s|ting)?|pull(?:s|ed|ing)? out|whips? out|play(?:s|ed|ing)?(?: with| on)?|us(?:es?|ed|ing)|balanc(?:es?|ed|ing)|(?<!a )lift(?:s|ed|ing)?|drag(?:s|ged|ging)?|lays?|laid|mak(?:es?|ing)|made|builds?|built|bak(?:es?|ed|ing))\b/g],
+  ["ride", /\b(?:rid(?:es?|ing|den)(?: on| in)?|rode(?: on| in)?|driv(?:es?|ing|en)|drove|(?:hop|jump|leap|climb)(?:s|t|ed|ing|ped|ping)? (?:on|in|aboard)(?:to)?|(?:get|gets|getting|got|sits?|sat|sitting|stands?|standing|is|are|was) (?:on top of|inside|on|in|onto|into)(?= (?:(?:an?|the|his|her|its|their|my|some) )?(?:\w+ )?\uE000)|board(?:s|ed|ing)?|hijack(?:s|ed|ing)?|mount(?:s|ed|ing)?|pilot(?:s|ed|ing)?|steer(?:s|ed|ing)?|fl(?:ies|y|ew|ying) (?:an?|the|his|her|in an?|on an?|in the|on the)(?= (?:\w+ )?\uE000)|piggybacks?(?: on)?|(?:gets?|got|takes?|took|hitch(?:es|ed)?) a (?:lift|ride) (?:from|on|with|in)|surf(?:s|ed|ing)?(?: on)?|(?:takes?|took) (?:an?|the)(?= (?:\w+ )?\uE000))\b/g],
   ["wear", /\b(?:wear(?:s|ing)?|wore|put(?:s|ting)? on|tr(?:ies|y|ied) on|dress(?:es|ed) in)\b/g],
   ["hug", /\b(?:hug(?:s|ged|ging)?|cuddl(?:es?|ed|ing)(?: with)?|kiss(?:es|ed|ing)?|high.?fiv(?:es?|ed|ing)|holds? hands(?: with)?|embrac(?:es?|ed|ing)|(?:gets? |getting |got )?marr(?:ies|y|ied|ying)(?: to)?|danc(?:es?|ing) with(?= (?:the )?\uE000)|befriends?|shakes? hands(?: with)?|tickl(?:es?|ed|ing)|comforts?|rescues?|sav(?:es?|ed|ing)|help(?:s|ed|ing)?|thanks?)\b/g],
   ["fight", /\b(?:fight(?:s|ing)?(?: with| against)?|fought(?: with)?|wrestl(?:es?|ed|ing)(?: with)?|battl(?:es?|ed|ing)(?: with)?|brawl(?:s|ed|ing)?(?: with)?|argu(?:es?|ed|ing)(?: with)?|duel(?:s|led|ling)?(?: with)?|box(?:es|ed|ing)? with|(?:has|have|having|starts?|in|into) an? (?:\w+ )?(?:fight|argument|brawl|duel|battle)(?: with)?|(?:yell|shout|scream|laugh)(?:s|ed|ing)? at|insult(?:s|ed|ing)?|mock(?:s|ed|ing)?|scold(?:s|ed|ing)?|bull(?:ies|ied|ying)|hat(?:es?|ed|ing)|annoy(?:s|ed|ing)?|teas(?:es?|ed|ing)|challeng(?:es?|ed|ing)|versus|vs)\b/g],
-  ["hit", /\b(?:(?:land|fall|drop|crash|sit|rain|stomp|step|collaps|tumbl|plummet|poop|poo|pee|sneeze|stamp|splat)(?:s|es|ed|e|ing|ping|ped|ting)? (?:(?:right|straight|directly|down|out|from|of|the|sky|sit|heavily|hard|all) )*(?:on|onto|upon|over)(?: top of)?|(?:fell|fallen|sat) (?:(?:right|straight|directly|down|out|from|of|the|sky) )*(?:on|onto|upon)(?: top of)?|hit(?:s|ting)?|struck|demolish(?:es|ed|ing)?|wreck(?:s|ed|ing)?|crush(?:es|ed|ing)?|squash(?:es|ed|ing)?|flatten(?:s|ed|ing)?|squish(?:es|ed|ing)?|run(?:s|ning)? over|ran over|knock(?:s|ed|ing)?(?: (?:over|down|out))?|kick(?:s|ed|ing)?|punch(?:es|ed|ing)?|slap(?:s|ped|ping)?|smack(?:s|ed|ing)?|push(?:es|ed|ing)?|shov(?:es?|ed|ing)|tackl(?:es?|ed|ing)|whack(?:s|ed|ing)?|wallop(?:s|ed|ing)?|bonk(?:s|ed|ing)?|smash(?:es|ed|ing)?|elbow(?:s|ed|ing)?|bump(?:s|ed|ing)?|tripp?(?:s|ed|ing)?|bowl(?:s|ed) over|body.?slam(?:s|med)?|bull?doz(?:es?|ed|ing)|karate.?chop(?:s|ped)?|clobber(?:s|ed|ing)?|beat(?:s|ing)? up|pinch(?:es|ed|ing)?|pok(?:es?|ed|ing)|headbutt(?:s|ed|ing)?|head butts?|kill(?:s|ed|ing)?|murder(?:s|ed)?|destroy(?:s|ed|ing)?|robs?|robbed|mugs|tas(?:es?|ed|ing)|spank(?:s|ed|ing)?|sabotag(?:es?|ed|ing))\b/g],
-  ["take", /\b(?:grab(?:s|bed|bing)?|pick(?:s|ed|ing)? up|receiv(?:es?|ed|ing)|buy(?:s|ing)?|bought|steal(?:s|ing)?|stole|stolen|collect(?:s|ed|ing)?|win(?:s|ning)?|won|borrow(?:s|ed|ing)?|rent(?:s|ed|ing)?|order(?:s|ed|ing)?|unleash(?:es|ed)?|summon(?:s|ed|ing)?|brings?|brought|equips?|inherits?|catch(?:es)?|caught(?! (?:in|on|up)\b)|smell(?:s|ing)?|adopt(?:s|ed)?|snatch(?:es|ed)?|given|grows?|grew|(?:takes?|took|taking)(?= (?:(?:an?|the|some|his|her|its|their|all the) )?(?:\w+ )?\uE000))\b/g],
+  ["hit", /\b(?:(?:land|fall|drop|crash|sit|rain|stomp|step|collaps|tumbl|plummet|poop|poo|pee|sneeze|stamp|splat)(?:s|es|ed|e|ing|ping|ped|ting)? (?:(?:right|straight|directly|down|out|from|of|the|sky|sit|heavily|hard|all) )*(?:on|onto|upon|over)(?: top of)?|(?:fell|fallen|sat) (?:(?:right|straight|directly|down|out|from|of|the|sky) )*(?:on|onto|upon)(?: top of)?|hit(?:s|ting)?|struck|demolish(?:es|ed|ing)?|wreck(?:s|ed|ing)?|crush(?:es|ed|ing)?|squash(?:es|ed|ing)?|flatten(?:s|ed|ing)?|squish(?:es|ed|ing)?|run(?:s|ning)? over|ran over|knock(?:s|ed|ing)?(?: (?:over|down|out))?|kick(?:s|ed|ing)?|punch(?:es|ed|ing)?|slap(?:s|ped|ping)?|smack(?:s|ed|ing)?|push(?:es|ed|ing)?|shov(?:es?|ed|ing)|tackl(?:es?|ed|ing)|whack(?:s|ed|ing)?|wallop(?:s|ed|ing)?|bonk(?:s|ed|ing)?|smash(?:es|ed|ing)?|elbow(?:s|ed|ing)?|bump(?:s|ed|ing)?|tripp?(?:s|ed|ing)?|bowl(?:s|ed) over|body.?slam(?:s|med)?|bull?doz(?:es?|ed|ing)|karate.?chop(?:s|ped)?|clobber(?:s|ed|ing)?|beat(?:s|ing|en)? up|pinch(?:es|ed|ing)?|pok(?:es?|ed|ing)|headbutt(?:s|ed|ing)?|head butts?|kill(?:s|ed|ing)?|murder(?:s|ed)?|destroy(?:s|ed|ing)?|robs?|robbed|mugs|tas(?:es?|ed|ing)|spank(?:s|ed|ing)?|sabotag(?:es?|ed|ing))\b/g],
+  ["take", /\b(?:grab(?:s|bed|bing)?|pick(?:s|ed|ing)? up|receiv(?:es?|ed|ing)|buy(?:s|ing)?|bought|steal(?:s|ing)?|stole|stolen|collect(?:s|ed|ing)?|win(?:s|ning)?|won(?!')|borrow(?:s|ed|ing)?|rent(?:s|ed|ing)?|order(?:s|ed|ing)?|unleash(?:es|ed)?|summon(?:s|ed|ing)?|brings?|brought|equips?|inherits?|catch(?:es)?|caught(?! (?:in|on|up)\b)|smell(?:s|ing)?|adopt(?:s|ed)?|snatch(?:es|ed)?|given|grows?|grew|(?:takes?|took|taking)(?= (?:(?:an?|the|some|his|her|its|their|all the) )?(?:\w+ )?\uE000))\b/g],
   ["meet", /\b(?:find(?:s|ing)?|found|discover(?:s|ed|ing)?|meets?|met|sees?|spot(?:s|ted)?|encounters?)\b/g],
   ["undergo", /\b\w+ed(?= (?:\w+ )?by\b)/g],
   ["has", /\b(?:has|have|had|gets?|got|with|need(?:s|ed)?|wants?)\b/g],
@@ -154,15 +158,15 @@ const SELF: [EffectId, RegExp][] = [
   ["phone", /\b(?:(?:takes?|taking|gets?|answers?|on|checks?|makes?|checking|looks? at|looking at) (?:an? |the |his |her |its |their )?(?:phone(?: call)?|call|selfie|text|email|e.?mails?|texts|instagram|tiktok|twitter|voicemail|zoom call|meeting)|selfies?|phone call|texting|scroll(?:s|ing)|emails?|stuck in a meeting|meeting|call(?:s|ed|ing)(?: up)?|phones?|phoning|call \uE000)(?!\w)/g],
   ["tired", /\b(?:flat|runs? out of|ran out of)\b/g],
   ["celebrate", /\b(?:(?:wins?|won) (?:the )?(?:lottery|jackpot|an award|a prize)|gets? rich|celebrat\w*)\b/g],
-  ["dropback", /\b(?:(?:falls?|fell|falling|drops?|dropped|dropping|slips?|lag\w*) (?:way |right |far |further )?(?:behind|back)|(?:in|into|to) (?:dead )?last(?: place)?|dead last|last(?: place)?|los(?:es|ing|e)(?: the race| badly| again)?(?! (?:his|her|its|their|an?|the|weight)\b)|lag(?:s|ging|gy)|losers?|gives? up|quits?|gave up|disqualified|out of the race|eliminated|goes nowhere|in the back|at the back)\b/g],
-  ["lead", /\b(?:(?:takes?|took|taking|into|in|grabs?|steals?|regains?|retakes|snatch\w*|have|has|goes? (?:in)?to) the lead|(?:takes?|taking|took) over|in front|(?:in|into|to|takes?|took|gets?|comes?) (?:the )?(?:front|first(?: place)?|pole position)|first place|number one|the (?:winner|leader|front ?runner)|crosses (?:the )?(?:finish(?: line)?|line)|crossed the (?:finish )?line|finish(?:es|ed) (?:first|the race)|wins?(?: the race| it(?: all)?)?|winning|won|victory|victorious|comes? (?:from behind|back)|come ?back|pulls? (?:ahead|away|in front)|goes ahead|leads?|leading|(?:has |have )?done it|did it|champion)\b/g],
+  ["dropback", /\b(?:(?:falls?|fell|falling|drops?|dropped|dropping|slips?|lag\w*) (?:way |right |far |further )?(?:behind|back)|(?:in|into|to) (?:dead )?last(?: place)?|dead last|last(?: place)?|los(?:es|ing|e)(?: the race| badly| again)?(?! (?:his|her|its|their|an?|the|weight)\b)|lag(?:s|ging|gy)|fad(?:es?|ing)(?! away)|trailing|trails(?! (?:of|fire|a|the)\b)|brings? up the rear|losers?|gives? up|quits?|gave up|disqualified|out of the race|eliminated|goes nowhere|in the back|at the back)\b/g],
+  ["lead", /\b(?:(?:takes?|took|taking|into|in|grabs?|steals?|regains?|retakes|snatch\w*|have|has|goes? (?:in)?to) the lead|(?:takes?|taking|took) over|in front|(?:in|into|to|takes?|took|gets?|comes?) (?:the )?(?:front|first(?: place)?|pole position)|first place|number one|the (?:winner|leader|front ?runner)|crosses (?:the )?(?:finish(?: line)?|line)|crossed the (?:finish )?line|finish(?:es|ed) (?:first|the race)|wins?(?: the race| it(?: all)?)?|winning|won(?!')|victory|victorious|comes? (?:from behind|back)|come ?back|pull(?:s|ing)? (?:ahead|away|clear|in front)|(?:edg|inch|nos)(?:es|ing) (?:ahead|in front|clear)|creep(?:s|ing) (?:ahead|in front)|goes ahead|leads?|leading|(?:has |have )?done it|did it|champion)\b/g],
   ["fire", /\b(?:(?:on|catch(?:es)?|caught|set on|sets?) fire|fire|flam(?:es?|ing)|burn(?:s|ing|t)?|ablaze|combusts?|combusting|ignit\w*|roast\w*|cooked|melt(?:s|ed|ing)?|boil(?:s|ed|ing)?)\b/g],
   ["explode", /\b(?:explo(?:des?|ded|ding|sion|sions)|bl(?:ows?|ew|own) (?:\uE000 )?up|detonat\w*|kaboom|boom|erupts?|(?:goes|go|went) off|bombs?|nukes?|nuked|dynamite|tnt|grenades?|missiles?|pops?(?! (?:out|up|in|over)\b))\b/g],
   ["zap", /\b(?:(?:struck|hit|zapped|fried) by (?:a (?:bolt of )?)?lightning|lightning (?:strikes?|hits?|bolt)|electrocut\w*|zap(?:s|ped)?|taser(?:s|ed))\b/g],
   ["freeze", /\b(?:fr(?:eezes?|oze|ozen|eezing)(?: solid)?|block of ice|(?:turns? (?:in)?to|into) (?:ice|stone|gold|a statue)|iced|petrified|frostbite)\b/g],
   ["teleport", /\b(?:teleport\w*|warps?|warped|time.?travel\w*|vanish(?:es|ed|ing)?|disappear(?:s|ed|ing)?|quantum leaps?|through a (?:portal|wormhole)|portal|respawn\w*)\b/g],
   ["ghost", /\b(?:invisible|invisibility|transparent|see.?through|fades? away|ghostly)\b/g],
-  ["giant", /(?:\uE000|\b(?:turns?|becomes?|grows?|goes|gets?|got|getting|is|are|was|suddenly|grew)) (?:(?:into )?an? (?=\w+$)|as )?(?:giant|huge|massive|enormous|gigantic|big|bigger|colossal|humongous|ginormous|tall|fat|long)\b|\b(?:(?:grow(?:s|ing)?|grew)(?! (?:an?|his|her|some|wings)\b)|bigger|(?:twice|times) as (?:big|tall|large)|gigantic|supersi[sz]ed?|inflat\w*|swells?|(?:giant|huge|massive) \uE000)(?!\w)/g],
+  ["giant", /(?:\uE000|\b(?:turns?|becomes?|grows?|goes|gets?|got|getting|is|are|was|suddenly|grew)) (?:(?:into )?an? (?=\w+$)|as )?(?:giant|huge|massive|enormous|gigantic|big|bigger|colossal|humongous|ginormous|tall|fat|long)\b|\b(?:(?:grow(?:s|ing)?|grew)(?! (?:an?|his|her|some|wings)\b)|bigger|(?:twice|times) as (?:big|tall|large)|(?:\d{2,}|[3-9]|ten|twenty|fifty|hundred|thousand|million) (?:feet|foot|metres?|meters?|stor(?:e?y|ies)|miles?) (?:tall|long|wide|high)|gigantic|supersi[sz]ed?|inflat\w*|swells?|(?:giant|huge|massive) \uE000)(?!\w)/g],
   ["tiny", /(?:\uE000|\b(?:turns?|becomes?|goes|gets?|got|getting|is|are|was|suddenly)) (?:(?:into )?an? (?=\w+$)|as )?(?:tiny|small|smaller|miniature|microscopic|little|teeny|short)\b|\b(?:shr(?:inks?|ank|unk|inking)|smaller|(?:half|times) as (?:big|tall|large)|minuscule|itty.?bitty|tiny \uE000)(?!\w)/g],
   ["clone", /\b(?:clon(?:es?|ed|ing)|multipl(?:y|ies|ied)|duplicat\w*|splits? (?:in|into) (?:two|three|half)|copies (?:him|her|it)self|(?:two|three|four|five|six|ten|hundred|thousand|million|\d+|another|army of|lots of|more) \uE000)(?!\w)/g],
   ["fart", /\b(?:fart(?:s|ed|ing)?|passes gas|toots?|burp(?:s|ed|ing)?|belch\w*|gassy|parps?|poop(?:s|ed|ing|y)?|poos?|pooing|stink\w*|smell(?:s|ed|ing|y)?(?! (?:the|an?|some|his|her)\b)|diarrh\w*)\b/g],
@@ -177,9 +181,9 @@ const SELF: [EffectId, RegExp][] = [
   ["celebrate", /\b(?:cheers?|cheering|waves?(?: at| to)?(?: the crowd)?|happy|thrilled|delighted|bows?|takes? a bow|blows? kisses|laugh\w*|giggl\w*|poses?|high five\w*|clap\w*)\b/g],
   ["angry", /\b(?:angry|furious|mad|rag(?:es?|ing)|fuming|livid|tantrum|goes? (?:berserk|crazy|mental|nuts|wild|ballistic|feral|super saiyan)|snaps?|storms? off|revenge|hulks? out|annoyed|grumpy)\b/g],
   ["scared", /\b(?:scar(?:ed|es|y|ing)|panic(?:s|ked|king)?|terrified|frightened|scream(?:s|ed|ing)?|shriek\w*|freaks? out|freaking out|runs? for (?:his|her|its|their) lives?|runs? for (?:his|her|its|their) life|sees? a ghost|haunted|paranoid|spooked|startled|hides?|hiding|embarrass\w*)\b/g],
-  ["fly", /\b(?:fl(?:ys?|ies|ew|ying)(?! (?:straight |right )?into (?:an? |the )(?!sky|air|sun|clouds))(?: away| off| high| through the air)?|(?:takes?|took|taking) off(?! (?:his|her|its|their|the|an?)\b)|wings|parachut(?:es|ing)|soar(?:s|ed|ing)?|levitat\w*|airborne|lifts? off|blasts? off|glid(?:es?|ing)|float(?:s|ed|ing)?|(?:in|into) (?:space|orbit|the (?:sky|air|clouds|stratosphere|sun))|to (?:space|mars|the (?:moon|sun)))\b/g],
+  ["fly", /\b(?:fl(?:ys?|ies|ew|ying)(?! (?:straight |right )?into (?:an? |the )(?!sky|air|sun|clouds))(?: away| off| high| through the air)?|(?:takes?|took|taking) off(?! (?:his|her|its|their|the|an?)\b)|blown (?:away|off)|wings|parachut(?:es|ing)|soar(?:s|ed|ing)?|levitat\w*|airborne|lifts? off|blasts? off|glid(?:es?|ing)|float(?:s|ed|ing)?|(?:in|into) (?:space|orbit|the (?:sky|air|clouds|stratosphere|sun))|to (?:space|mars|the (?:moon|sun)))\b/g],
   ["jump", /\b(?:jump(?:s|ed|ing)?|leap(?:s|t|ed|ing)?|hop(?:s|ped|ping)?|bounc(?:es?|ed|ing)|vault(?:s|ed|ing)?|hurdl(?:es|ed|ing)|skips?|skipping|pops? (?:out|up))\b/g],
-  ["boost", /\b(?:speed(?:s|ing)?(?: up)?|sped(?: up)?|sprint(?:s|ed|ing)?|accelerat\w*|fast(?:er|est)?|quick(?:er|ly)?|zoom(?:s|ed|ing)?|bolt(?:s|ed|ing)?|dash(?:es|ed|ing)?|rac(?:es?|ing) (?:ahead|forward|off)|charg(?:es?|ed|ing)?(?: ahead| forward)?|turbo\w*|nitro\w*|boost\w*|rockets? (?:ahead|forward|off|away)|catch(?:es|ing)? up|caught up|second wind|super ?(?:speed|powers?|strength)|lightning speed|runs? (?:like|so)(?: \w+)*|steroids|pumped up|surges?|surging|adrenaline|goes? for it|gallop\w*|kicks? it up|hulk|on the loose|is loose|breaks? free|drinks? (?:an? |some |the |his |her )?(?:\w+ )?(?:water|potion))\b/g],
+  ["boost", /\b(?:speed(?:s|ing)?(?: up)?|sped(?: up)?|sprint(?:s|ed|ing)?|accelerat\w*|fast(?:er|est)?|quick(?:er|ly)?|zoom(?:s|ed|ing)?|bolt(?:s|ed|ing)?|dash(?:es|ed|ing)?|rac(?:es?|ing) (?:ahead|forward|off)|charg(?:es?|ed|ing)?(?: ahead| forward)?|clos(?:es|ing) the gap|mak(?:es|ing) up ground|turbo\w*|nitro\w*|boost\w*|rockets? (?:ahead|forward|off|away)|catch(?:es|ing)? up|caught up|second wind|super ?(?:speed|powers?|strength)|lightning speed|runs? (?:like|so)(?: \w+)*|steroids|pumped up|surges?|surging|adrenaline|goes? for it|gallop\w*|kicks? it up|hulk|on the loose|is loose|breaks? free|drinks? (?:an? |some |the |his |her )?(?:\w+ )?(?:water|potion))\b/g],
   ["trip", /\b(?:trip(?:s|ped|ping)?(?: up)?|stumbl\w*|slip(?:s|ped|ping)?|fall(?:s|ing|en)?(?: over| flat| down| off)?|fell(?: over| flat| down| off)?|faceplant\w*|face.?plant\w*|tumbl\w*|wip(?:es?|ed) out|collaps\w*|crash(?:es|ed|ing)?|topples?|toppled|goes down|going down|went down|goes flying|knocked (?:out|over|down)|(?:breaks?|broke) (?:his|her|its|the|an?) \w+|injur\w*|accident|dies?|died|dead|kill(?:s|ed)?|is down|down goes|done for|stubs? (?:his|her|its) toe|splat\w*|heart attack|hospital|(?:runs?|ran|walks?|smash\w*|slam\w*|bumps?|fl(?:ys?|ies|ew|ying)) into|hits? (?:an? |the )(?:brick )?(?:wall|barrier|pole|pothole|window))\b/g],
 ];
 /** Verbs that act on whoever is named right after them: "Grandma freezes Kevin" freezes Kevin. */
@@ -199,6 +203,8 @@ const ROUGHLY: [EffectId, RegExp][] = [
   ["jump", /\b(?:sneez\w*|hiccup\w*)\b/g],
   ["scared", /\b(?:late|help|nervous|worried|shiver\w*|cold|shy|look out|watch out)\b/g],
   ["spin", /\b(?:turns?|turning)\b/g],
+  // "Oh no, Grandma!" Last, so anything plainer said in the same breath wins.
+  ["scared", /\b(?:no+(?! (?:one|idea|hurry|problem|doubt|wonder|matter)\b)|dear|ouch|oops|whoops|yikes|trouble|disaster|heartbreak|nightmare|game over|rip)\b/g],
 ];
 const CHEER = /^(?:and )?(?:(?:\uE000(?: are)?|we're|we are) off|off (?:they|\uE000) go|go(?: go)*|let's go|come on|hurry up|faster|run|ready go|start|move it)$/;
 
@@ -212,11 +218,11 @@ const DOING: [RegExp, "ride" | "hold" | "wear", string][] = [
 
 /** Scenery with its own subject, so it can't be mistaken for something a racer does. */
 const SCENES: [EffectId, RegExp][] = [
-  ["clear", /\b(?:(?:stops?|stopped) (?:raining|snowing|the (?:rain|snow|storm))|(?:rain|snow|storm|fog)(?:ing)? (?:stops|ends|clears|passes)|sky clears|back to normal|(?:turn|switch)(?:s|es|ed)? on the lights|lights (?:are |come |go )?(?:back )?on|sun (?:comes? (?:out|up)|is (?:out|shining)|shines|rises))\b/g],
+  ["clear", /\b(?:(?:stops?|stopped) (?:raining|snowing|the (?:rain|snow|storm))|no (?:more )?(?:rain|snow|storms?|fog|wind|lightning|thunder)\b|(?:rain|snow|storm|fog)(?:ing)? (?:stops|ends|clears|passes)|sky clears|back to normal|(?:turn|switch)(?:s|es|ed)? on the lights|lights (?:are |come |go )?(?:back )?on|sun (?:comes? (?:out|up)|is (?:out|shining)|shines|rises))\b/g],
   ["lowgravity", /\b(?:(?:low|no|zero|anti|less|without) ?-?gravity|gravity (?:turns? off|is off|off|stops?|fails?|disappears?|is gone|switches off|(?:is |was |gets )?(?:turned|switched) off)|(?:turn|switch)(?:s|es|ed)? (?:off )?(?:the )?gravity(?: off)?|on the moon|weightless)\b/g],
   ["slowmo", /\b(?:slow.?mo(?:tion)?|in slow motion|time (?:slows?(?: down)?|stops?|freezes?|stands still)|(?:stops?|slow|freeze) (?:down )?time|bullet time)\b/g],
   ["lava", /\b(?:(?:the )?(?:floor|ground|track|road) (?:is|turns? (?:in)?to|becomes?) (?:hot |made of )?(?:lava|fire)|(?:floor|ground|track|road) is on fire|lava|molten)\b/g],
-  ["snow", /\b(?:(?:track|floor|ground|road|everything) (?:is |turns? |becomes? |freezes? |gets )?(?:\w+ ){0,2}(?:ice|icy|frozen|freezes|over)|it(?:'s| is| gets) (?:freezing|cold|chilly|christmas))\b/g],
+  ["snow", /\b(?:(?:track|floor|ground|road|everything) (?:is |turns? |becomes? |freezes? |gets )?(?:\w+ ){0,2}(?:ice|icy|frozen|freezes|over|slippery|slippy)|it(?:'s|s| is| gets) (?:freezing|cold|chilly|christmas|slippery|slippy)|oil (?:spill|slick)|oil on the (?:track|road|floor|ground))\b/g],
   ["earthquake", /\b(?:earth ?quakes?|quake|(?:the )?(?:ground|track|road|earth|floor) (?:shakes?|is shaking|starts? shaking|trembles?|opens? up|opens?|splits?|cracks?|breaks?|collapses?|falls apart|explodes?|crumbles?|disappears?)|stampede|avalanche|tremors?)\b/g],
   ["confetti", /\b(?:(?:the )?(?:crowd|audience|fans|spectators) (?:(?:is|are|goes|go|going|starts?) )*(?:wild|crazy|nuts|mad|mental|roars?|cheer\w*|erupts?|clap\w*|screams?|screaming|loves? it|on (?:its|their) feet)|standing ovation|mexican wave|applause)\b/g],
   ["night", /\b(?:(?:turn|switch)(?:s|es|ed)? (?:off )?(?:the |all the )?lights(?: off| out)?|lights? (?:go |goes |went |are |is )?(?:out|off)|sun (?:goes down|sets|goes out|disappears))\b/g],
@@ -296,6 +302,7 @@ function normalise(text: string): string {
     .toLowerCase()
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/&/g, " and ")
+    .replace(/\bc'?mon\b/g, "come on")
     .replace(/[^a-z0-9'.,;:!?\s-]/g, " ")
     .replace(/-+/g, " ")
     .replace(/([a-z])\1{2,}/g, "$1$1")
@@ -309,6 +316,44 @@ function understand(input: string): string {
   text = text.replace(/\s+/g, " ").trim();
   for (const [re, name] of MISHEARD) text = text.replace(re, name);
   return text.replace(SUBJECT, (all, lead: string, word: string, next: string) => (DOES.test(next) && !lookupThing([next]) ? lead + MISHEARD_SUBJECT[word] : all));
+}
+
+const GROUP = "everyone|everybody|all of (?:them|you)|(?<=^|[,.;:!?] |make )all";
+const BUT = "(?:except(?: for)?|but(?: not)?|other than|apart from|besides)";
+const NAMES = "(?:the )?[a-z]+(?:(?:,? and|,| or| nor) (?:the )?[a-z]+)*";
+const SPARED_FIRST = new RegExp(`\\b(${GROUP})(?: else)? ${BUT} (${NAMES})`, "g");
+const SPARED_LAST = new RegExp(`\\b((?:${GROUP})\\b[^.!?;]*?),? ${BUT} (${NAMES})(?=\\s*(?:[.!?;]|$))`, "g");
+
+/** The racers at the start of "kevin and the crab explode", and where they end. */
+function leadingRacers(list: string): { who: number[]; end: number } {
+  const who: number[] = [];
+  let end = 0;
+  for (const m of list.matchAll(/(?:^|(?:,? and|,| or| nor) )(?:the )?([a-z]+)/g)) {
+    const racer = racerCalled(m[1]);
+    if (m.index !== end || racer === undefined) break;
+    who.push(racer);
+    end = m.index + m[0].length;
+  }
+  return { who, end };
+}
+
+/** "Everyone except Kevin falls asleep" is everyone falling asleep, with Kevin left out of it. */
+function spare(input: string): { text: string; spared: number[] } {
+  const spared = new Set<number>();
+  const text = input
+    .replace(SPARED_FIRST, (_, group: string, list: string) => {
+      const { who, end } = leadingRacers(list);
+      for (const w of who) spared.add(w);
+      // "Everyone but me" is still everyone.
+      return group + (end > 0 ? list.slice(end) : list.replace(/^(?:the )?[a-z]+/, ""));
+    })
+    .replace(SPARED_LAST, (all, before: string, list: string) => {
+      const { who, end } = leadingRacers(list);
+      if (who.length === 0 || end < list.length) return all;
+      for (const w of who) spared.add(w);
+      return before;
+    });
+  return { text, spared: [...spared] };
 }
 
 type RacerEntity = Extract<Entity, { type: "racer" }>;
@@ -345,8 +390,12 @@ function isVerbHere(words: { raw: string; w: string }[], i: number): boolean {
   if (raw === "does") return true;
   if (!VERB_LOOKALIKE.has(raw) && (!raw.endsWith("s") || raw.endsWith("ss"))) return false;
   const before = words[i - 1];
+  // "Give Kevin cookies" and "Grandma hands the crab flowers" are presents.
+  const giving = words[i - 2]?.w === "the" ? words[i - 3] : words[i - 2];
+  if (giving && /^(?:giv(?:e|es|ing)|gave|hands?|brings?|brought|buys?|bought|feeds?|fed|serves?|offers?|sends?|sent|pass(?:es)?)$/.test(giving.w)) return false;
   if (before) {
-    if (racerCalled(before.w) !== undefined) return !before.raw.includes("'");
+    // "Kevin ducks", but "Kevin's ducks" and "kevins ducks" are his.
+    if (racerCalled(before.w) !== undefined) return !/s$/.test(before.raw);
     return /^(?:i|we|you|he|she|it|they|who|to|will|can|then|everyone|everybody)$/.test(before.raw);
   }
   const object = words[i + 1]?.w === "the" ? words[i + 2] : words[i + 1];
@@ -404,6 +453,12 @@ function mark(text: string, joiner: string, memory: Memory): Clause {
     memory.newestIsThing = entity.type === "thing";
     if (entity.type === "thing") memory.thing = entity;
     else memory.racers = [entity.who, ...memory.racers.filter((r) => r !== entity.who)];
+  }
+  for (const [i, t] of found.entries()) {
+    const raw = text.slice(t.start, t.end);
+    const next = found[i + 1];
+    const owner = /'s$/.test(raw) || (/s$/.test(raw) && next?.entity.type === "thing" && next.start === t.end + 1);
+    if (t.entity.type === "racer" && owner && racerCalled(raw.replace(/'s$/, "")) !== undefined) t.entity = { ...t.entity, owns: true };
   }
 
   let out = "";
@@ -469,7 +524,7 @@ function scan<T>(text: string, patterns: [T, RegExp][]): { found: Found<T>[]; re
   return { found, rest };
 }
 
-const NEGATED = /(?:\bnot|n't|\bnever|\balmost|\bnearly|\brefuses to|\bwithout|\bnobody|\bno one|\b(?:dont|doesnt|cant|wont|isnt|didnt))\s*(?:[\w\uE000]+\s){0,3}$/;
+const NEGATED = /(?:\bnot|\bcannot|n't|\bnever|\balmost|\bnearly|\brefuses to|\bwithout|\bnobody|\bno one|\b(?:dont|doesnt|cant|wont|isnt|didnt))\s*(?:[\w\uE000]+\s){0,3}$/;
 
 // Everything that can end one thing happening and start the next. "So" and "as"
 // only do that in front of somebody: "so slow" and "dressed as" hang together.
@@ -491,7 +546,9 @@ function splitRunOn(clause: Clause): Clause[] {
     if (clause.text[i] !== ENTITY) continue;
     index++;
     const said = clause.text.slice(from, i);
-    if (index === first || clause.entities[index].type !== "racer" || !STARTS_AGAIN.test(clause.text.slice(i + 1)) || NOT_A_START.test(said) || !/\uE000(?: \w+)+/.test(said)) continue;
+    const entity = clause.entities[index];
+    // "Grandma pinches Kevin's cheeks" goes on about Grandma.
+    if (index === first || entity.type !== "racer" || entity.owns || !STARTS_AGAIN.test(clause.text.slice(i + 1)) || NOT_A_START.test(said) || !/\uE000(?: \w+)+/.test(said)) continue;
     out.push({ text: said, entities: clause.entities.slice(first, index), joiner: clause.joiner, they: clause.they });
     from = i;
     first = index;
@@ -516,8 +573,13 @@ interface Subject {
 }
 
 export function parseCall(input: string, context: { lastRacer?: number | null } = {}): ParseResult {
-  const last = context.lastRacer ?? null;
-  const text = understand(input);
+  const { text, spared } = spare(understand(input));
+  const result = parseText(text, context.lastRacer ?? null);
+  if (spared.length === 0) return result;
+  return { ...result, events: result.events.map((e) => (e.who === EVERYONE || e.other === EVERYONE ? { ...e, except: spared } : e)) };
+}
+
+function parseText(text: string, last: number | null): ParseResult {
   const first = text.split(/[^a-z]+/).map(racerCalled).find((who) => who !== undefined);
   const memory: Memory = { racers: last === null ? [] : [last], thing: null, newestIsThing: false, first };
   const clauses: Clause[] = [];
@@ -655,7 +717,7 @@ const FRAMES: [RegExp, (s: Slots) => GameEvent | null][] = [
 
 /** Frames about one racer, done by anybody or nobody. */
 const ACTS: [RegExp, (who: number, by: Entity | undefined, match: RegExpExecArray, text: string) => GameEvent | null][] = [
-  [frame("\\b(?:gives?|gave) (?:the )?@ an? (?:\\w+ )?(hug|kiss|cuddle|high five|kick|slap|punch|shove|push|smack|lift|ride|piggyback)"), (who, by, m) => {
+  [frame("\\b(?:gives?|gave|giving) (?:the )?@ (?:an?|one) (?:\\w+ ){0,2}?(hug|kiss|cuddle|high five|kick|slap|punch|shove|push|smack|clip|thump|whack|lift|ride|piggyback)"), (who, by, m) => {
     const other = whoIs(by);
     const alone = other === undefined || other === who;
     if (/lift|ride|piggy/.test(m[1])) return alone ? { effect: "boost", who } : { effect: "piggyback", who, other };
@@ -663,7 +725,8 @@ const ACTS: [RegExp, (who: number, by: Entity | undefined, match: RegExpExecArra
     if (alone) return { effect: friendly ? "love" : "trip", who };
     return { effect: friendly ? "hug" : "kick", who: other, other: who };
   }],
-  [frame("\\b(?:takes?|took|taking|carr(?:y|ies|ied)|beams?|sucks?|drags?|whisks?|lifts?|snatch(?:es)?|picks?) (?:up )?(?:the )?@ (?:away|up|into the (?:sky|air))"), (who, by, _, text) => {
+  // "Blow up Kevin" is an explosion, and "picks up Kevin's hat" is about the hat.
+  [frame("\\b(?:(?:takes?|took|taking|carr(?:y|ies|ied)|beams?|sucks?|drags?|whisks?|lifts?|snatch(?:es)?|picks?) (?:up )?(?:the )?@ (?:away|up|into the (?:sky|air))|(?:blows?|blew|sweeps?|swept) (?:the )?@ (?:away|off|into the (?:sky|air))|(?:beams?|sucks?|whisks?|sweeps?|swept|picks?) up (?:the )?@(?! ?@)|(?:blows?|blew|sweeps?|swept|whisks?|carr(?:y|ies|ied)) away (?:the )?@(?! ?@))"), (who, by, _, text) => {
     const craft = by?.type === "thing" ? /ship|saucer|alien|shuttle/.test(by.thing) : by === undefined && !/tornado|wind|storm|hurricane|twister/.test(text);
     return { effect: craft ? "ufo" : "fly", who };
   }],
@@ -699,7 +762,7 @@ const onto = (t: Entity, r: Entity): GameEvent | null => (t.type === "thing" && 
 /** Talk about the caster, the crowd or the day, not about a racer. */
 const SOMEBODY_ELSE = /\b(?:(?<!make )it|i|i'm|im|i've|we|we're|you|you're|this|that|that's|these|those|who|who's|what|what's|nothing|nobody|no one|my|your)\b(?! (?:want|wanna|would|think|say|see|hope|bet|guess|need|if|happens|about|make|can)\b)/;
 const ORDER = /^(?:(?:then|can you|could you|let's|go|someone|somebody|i want you to|i want to) )*$/;
-const PASSIVE = new RegExp(`\\b${be}\\s(?:\\w+\\s)?$`);
+const PASSIVE = new RegExp(`\\b${be}\\s(?:\\w+\\s){0,2}$`);
 
 function parseClause(clause: Clause, subject: Subject): GameEvent[] {
   const { text, entities } = clause;
@@ -759,11 +822,15 @@ function parseClause(clause: Clause, subject: Subject): GameEvent[] {
       // "A clown on a unicycle chases Kevin" is about the clown.
       while (first > 0 && /^ (?:on|in|with|full of|riding|driving|wearing|holding|carrying) (?:(?:an?|the|some|his|her|its) )?(?:\w+ )?$/.test(text.slice(list[first - 1].at + 1, list[first].at))) first--;
       let before: Entity | undefined = list[first]?.entity;
-      let after: Entity | undefined = list.find((e) => e.at >= verb.end)?.entity;
+      const next = list.findIndex((e) => e.at >= verb.end);
+      let after: Entity | undefined = list[next]?.entity;
+      // "Moose eats Kevin's chips" eats the chips.
+      const owned = after?.type === "racer" && after.owns && list[next + 1]?.entity.type === "thing" && list[next + 1].at === list[next].at + 2;
+      if (owned) after = list[next + 1].entity;
       if (isPassive(verb)) [before, after] = [after, before ?? (waiting[0] === undefined ? undefined : racerEntity(waiting[0]))];
       else before ??= doer(verb.start);
       if (MUTUAL.has(verb.id) && racers.length + pending.length > 1 && (!before || !after)) [before, after] = [...pending.map(racerEntity), ...racers.map((r) => r.entity)];
-      const target = verb.id === "throw" ? list.find((e) => e.at >= verb.end && e.entity.type === "racer")?.entity : undefined;
+      const target = verb.id === "throw" ? list.find((e, i) => e.at >= verb.end && e.entity.type === "racer" && !(owned && i === next))?.entity : undefined;
       const event = relate(verb.id, before, after, target, text.slice(verb.start, verb.end));
       if (event) return MUTUAL.has(verb.id) ? [event] : forAll(event);
     }
@@ -873,6 +940,8 @@ function relate(voice: Voice, a: Entity | undefined, b: Entity | undefined, thro
   }
   if (a?.type === "racer" && b?.type === "racer") {
     if (a.who === b.who) return null;
+    // Tripping over somebody is a fall. Falling onto them, or running into them, still hurts them.
+    if (voice === "tripOver" && /^(?:trip|slip|slid|stumbl)|^(?:fall\w*|fell) over/.test(said)) return { effect: "trip", who: a.who };
     if (voice === "carry") return /carr|lift|drag/.test(said) ? { effect: "piggyback", who: b.who, other: a.who } : null;
     const pair: Partial<Record<Voice, EffectId>> = {
       hit: "kick", undergo: "kick", tripOver: "kick", chase: "chase", eat: "kick", ride: "piggyback", become: "swap", swap: "swap", hug: "hug", love: "love", overtake: "overtake", jumpOver: "overtake", fight: "fight",
@@ -908,7 +977,7 @@ function relate(voice: Voice, a: Entity | undefined, b: Entity | undefined, thro
       case "chase": return { effect: "chasedBy", who: b.who, ...t };
       case "eat": return { effect: "eatenBy", who: b.who, ...t };
       case "undergo": return { effect: creature ? "chasedBy" : "drop", who: b.who, ...t };
-      case "hit": return { effect: creature && /attack|sting|stung|maul|peck|scratch|bit/.test(said) ? "chasedBy" : "drop", who: b.who, ...t };
+      case "hit": return { effect: creature && /attack|sting|stung|maul|peck|scratch|bit|beat/.test(said) ? "chasedBy" : "drop", who: b.who, ...t };
       case "fight": case "take": case "carry":
         if (voice === "take" && /alien|ship|saucer|shuttle/.test(a.thing)) return { effect: "ufo", who: b.who };
         return { effect: creature ? "chasedBy" : "drop", who: b.who, ...t };

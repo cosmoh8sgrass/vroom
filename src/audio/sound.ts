@@ -17,6 +17,7 @@ class Sound {
   private takes = new Set<AudioBufferSourceNode>();
   private music = false;
   private micLive = false;
+  private recording = false;
   private listeners = new Set<() => void>();
   on = recall(KEY) !== "off";
 
@@ -37,6 +38,13 @@ class Sound {
   /** Call from a click or a key press. */
   unlock(): void {
     if (!this.context) {
+      this.session();
+      // A hidden tab draws no frames, so nothing else would ever stop the tune.
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) return;
+        this.setMusic(false);
+        this.hush();
+      });
       this.context = new AudioContext();
       this.master = this.context.createGain();
       this.master.gain.value = this.on ? 1 : 0;
@@ -60,9 +68,25 @@ class Sound {
   toggle(): void {
     this.on = !this.on;
     remember(KEY, this.on ? "on" : "off");
+    this.session();
     this.unlock();
     this.master!.gain.setTargetAtTime(this.on ? 1 : 0, this.context!.currentTime, 0.03);
     this.changed();
+  }
+
+  /** While a microphone is opening or open. */
+  setRecording(recording: boolean): void {
+    this.recording = recording;
+    this.session();
+  }
+
+  /**
+   * An iPhone on silent mutes web pages unless they say they play sound. Recording
+   * needs a different setting, so while the mic is open the phone chooses.
+   */
+  private session(): void {
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (session) session.type = this.on && !this.recording ? "playback" : "auto";
   }
 
   play(name: SfxName, options?: { pitch?: number; volume?: number; delay?: number }): void {

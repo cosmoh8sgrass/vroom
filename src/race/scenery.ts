@@ -365,8 +365,8 @@ export class Scenery {
     c.restore();
   }
 
-  /** Grass in front of the track, then the weather over everything. */
-  front(c: Ctx, v: View, world: Status[], now: number): void {
+  /** Grass in front of the track, then the weather over everything. calm: the viewer asked for less motion. */
+  front(c: Ctx, v: View, world: Status[], now: number, calm: boolean): void {
     const age = (id: string) => { const w = world.find((s) => s.id === id); return w ? { in: (now - w.from) / 30, out: (w.until - now) / 30 } : null; };
     const fade = (a: { in: number; out: number }, secs = 0.5) => Math.max(0, Math.min(1, a.in / secs, a.out / secs));
     const snow = age("snow");
@@ -403,7 +403,8 @@ export class Scenery {
       c.stroke();
     }
     const storm = age("storm");
-    if (storm && loop(storm.in, 2.3) < 0.13) {
+    // Anybody on the track can start a storm, so its flashes must not reach someone who asked for calm.
+    if (storm && !calm && loop(storm.in, 2.3) < 0.13) {
       c.fillStyle = "rgba(255,255,255,.55)";
       c.fillRect(0, 0, v.w, v.h);
     }

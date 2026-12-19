@@ -131,16 +131,17 @@ export class Segmenter {
 
   /** Split a long stretch at its quietest moment, so no word is cut in half. */
   private cut(events: VoiceEvent[]): void {
-    const from = this.frames.length - FRAMES(1300);
     let best = this.frames.length - 1;
-    for (let i = from; i < this.frames.length - 4; i++) if (this.loudness[i] < this.loudness[best]) best = i;
+    // In a breath everything before it is already on its way, so only the silence carries over.
+    if (this.paused) best = this.frames.length - this.quiet;
+    else for (let i = this.frames.length - FRAMES(1300); i < this.frames.length - 4; i++) if (this.loudness[i] < this.loudness[best]) best = i;
     const rest = this.frames.slice(best);
     const restLoud = this.loudness.slice(best);
     if (!this.paused) events.push({ type: "pause", audio: join(this.frames.slice(0, best)), quietMs: rest.length * 20 });
     events.push({ type: "end" }, { type: "start" });
     this.frames = rest;
     this.loudness = restLoud;
-    this.voiced = rest.length;
+    this.voiced = this.paused ? 0 : rest.length;
     this.paused = false;
   }
 
@@ -161,7 +162,10 @@ function join(frames: Int16Array[]): Int16Array {
   return out;
 }
 
-/** Turns any microphone rate into 16 kHz by averaging, which also keeps hiss from folding back in. */
+/**
+ * Turns any microphone rate into 16 kHz by averaging, which also keeps hiss from
+ * folding back in. A slower one, like a headset on a call, repeats each sample instead.
+ */
 export class Resampler {
   private readonly step: number;
   private at = 0;
@@ -178,12 +182,11 @@ export class Resampler {
       this.sum += s;
       this.count++;
       this.at++;
-      if (this.at >= this.step) {
-        out.push(this.sum / this.count);
-        this.at -= this.step;
-        this.sum = 0;
-        this.count = 0;
-      }
+      if (this.at < this.step) continue;
+      const value = this.sum / this.count;
+      for (; this.at >= this.step; this.at -= this.step) out.push(value);
+      this.sum = 0;
+      this.count = 0;
     }
     return Float32Array.from(out);
   }

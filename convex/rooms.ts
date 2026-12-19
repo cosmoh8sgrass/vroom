@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { allCalls } from "../shared/house";
+import { allCalls, planHouse } from "../shared/house";
 import { parseCall } from "../shared/parser";
 import { recap } from "../shared/recap";
 import { MAX_TICK, RaceSim, TICKS_PER_SECOND, type TimedCall } from "../shared/sim";
@@ -7,7 +7,7 @@ import type { GameEvent } from "../shared/effects";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { limiter } from "./limits";
+import { limiter, placeOf } from "./limits";
 import { sourceValidator } from "./schema";
 import { casterName, cleanText, MAX_CALL_LENGTH } from "./text";
 import { ensureThing, picturesFor } from "./things";
@@ -17,6 +17,8 @@ export const COUNTDOWN_MS = 4200;
 const MAX_CALLS_PER_RACE = 200;
 /** How far back a call may claim to have been made. Speech takes a moment to arrive. */
 const MAX_LATE_MS = 2500;
+/** Two phones in one room hear the same words, each at its own moment. */
+const SAME_WORDS_MS = 3000;
 export const RACE_OVER_MS = (MAX_TICK / TICKS_PER_SECOND) * 1000;
 const CODE_LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
 
@@ -40,10 +42,17 @@ export async function raceCalls(ctx: QueryCtx, raceId: Id<"races">): Promise<Doc
 
 export const toTimed = (c: Doc<"calls">): TimedCall => ({ id: c._id, atMs: c.atMs, events: c.events as GameEvent[] });
 
+type Event = Doc<"calls">["events"][number];
+const sameEvents = (a: Event[], b: Event[]) =>
+  JSON.stringify(a.map((e) => [e.effect, e.who, e.other, e.thing, e.size, e.except])) ===
+  JSON.stringify(b.map((e) => [e.effect, e.who, e.other, e.thing, e.size, e.except]));
+
 /** What a browser needs to draw a race. Caster ids stay on the server. */
 export async function raceView(ctx: QueryCtx, race: Doc<"races">) {
   const calls = await raceCalls(ctx, race._id);
-  const words = [...new Set(calls.flatMap((c) => c.events.flatMap((e) => (e.thing ? [e.thing] : []))))];
+  // The house caster's props are drawn before anyone visits, so the first race already shows them.
+  const said = [...planHouse(race.seed), ...calls];
+  const words = [...new Set(said.flatMap((c) => c.events.flatMap((e) => (e.thing ? [e.thing] : []))))];
   return {
     id: race._id,
     number: race.number,
@@ -76,6 +85,8 @@ export const create = mutation({
     // Check first, then spend: a browser stuck in a loop shouldn't lock everyone else out.
     const mine = await limiter.limit(ctx, "createRoom", { key: casterId });
     if (!mine.ok) return { status: "limited" as const };
+    const place = await placeOf(ctx);
+    if (place && !(await limiter.limit(ctx, "createRoomPlace", { key: place })).ok) return { status: "limited" as const };
     const site = await limiter.limit(ctx, "createRoomSite");
     if (!site.ok) return { status: "limited" as const };
     let code = "";
@@ -148,6 +159,19 @@ export const call = mutation({
     // NaN would slip through the clamp, and a race stops taking calls at the first one that has no time.
     const claimed = Number.isFinite(args.atMs) ? args.atMs : raceNow;
     const atMs = Math.round(Math.max(0, Math.min(raceNow + 150, Math.max(raceNow - MAX_LATE_MS, claimed))));
+    if (args.source === "voice") {
+      const near = await ctx.db
+        .query("calls")
+        .withIndex("by_race", (q) => q.eq("raceId", race._id).gt("atMs", atMs - SAME_WORDS_MS).lt("atMs", atMs + SAME_WORDS_MS))
+        .take(50);
+      // Somebody else's mic in the same room already sent this. Their words are often
+      // heard a little differently, but what they make happen is the same.
+      const heard = near.some((c) => c.source === "voice" && c.casterId !== args.casterId && sameEvents(c.events, parsed.events));
+      if (heard) return { status: "heard" as const };
+    }
+    // Last, so calls that are refused or never kept don't use up the share of friends on the same Wi-Fi.
+    const place = await placeOf(ctx);
+    if (place && !(await limiter.limit(ctx, "callPlace", { key: `${place}:${race._id}` })).ok) return { status: "limited" as const };
     const name = casterName(args.casterId);
     const callId = await ctx.db.insert("calls", {
       raceId: race._id,
@@ -206,7 +230,10 @@ export const finish = mutation({
         });
       }
     }
-    if (recapText) await ctx.scheduler.runAfter(0, internal.voice.speakRecap, { raceId, text: recapText });
+    if (recapText) {
+      const place = await placeOf(ctx);
+      await ctx.scheduler.runAfter(0, internal.voice.speakRecap, { raceId, text: recapText, ...(place ? { place } : {}) });
+    }
     return null;
   },
 });

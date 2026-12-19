@@ -40,14 +40,15 @@ const TONES = {
   mint: "bg-mint text-ink hover:bg-[#7cecc2]",
 } as const;
 
+const BUTTON = "press sticker-sm inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 font-bold whitespace-nowrap";
+
 export function Button({ tone = "milk", className = "", ...props }: ComponentProps<"button"> & { tone?: keyof typeof TONES }) {
-  return (
-    <button
-      type="button"
-      {...props}
-      className={`press sticker-sm inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 font-bold whitespace-nowrap disabled:opacity-60 ${TONES[tone]} ${className}`}
-    />
-  );
+  return <button type="button" {...props} className={`${BUTTON} disabled:opacity-60 ${TONES[tone]} ${className}`} />;
+}
+
+/** Looks like a button, and opens in a new tab so the race here keeps going. */
+export function NewTab({ tone = "milk", className = "", ...props }: ComponentProps<"a"> & { tone?: keyof typeof TONES }) {
+  return <a target="_blank" rel="noopener" {...props} className={`${BUTTON} ${TONES[tone]} ${className}`} />;
 }
 
 const svg = {
@@ -64,6 +65,12 @@ const SoundIcon = ({ on }: { on: boolean }) => (
   <svg {...svg} className="size-5">
     <path d="M4 9.5v5h3.5L12.5 19V5L7.500 9.500Z" fill="currentColor" />
     <path d={on ? "M16 9a4.5 4.5 0 0 1 0 6M18.8 6.2a8.5 8.5 0 0 1 0 11.6" : "m16.5 9.5 5 5m0-5-5 5"} />
+  </svg>
+);
+export const ReplayIcon = () => (
+  <svg {...svg} className="size-5">
+    <path d="M3 12a9 9 0 1 0 2.6-6.4L3 8.200M3 3v5.200h5.200" />
+    <path d="M10 8.500v7l5.500-3.500Z" fill="currentColor" strokeWidth={1.6} />
   </svg>
 );
 export const SendIcon = () => (

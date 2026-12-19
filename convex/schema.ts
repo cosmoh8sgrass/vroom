@@ -8,6 +8,7 @@ export const eventValidator = v.object({
   other: v.optional(v.number()),
   thing: v.optional(v.string()),
   size: v.optional(v.union(v.literal("giant"), v.literal("tiny"))),
+  except: v.optional(v.array(v.number())),
 });
 
 export const sourceValidator = v.union(v.literal("voice"), v.literal("typed"), v.literal("tap"));

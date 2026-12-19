@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Mic, MicState } from "../voice/mic";
 import { Button, MicIcon, SendIcon } from "./bits";
+import { MAX_TYPED } from "./moments";
 
 /** Lines that show off something different each time. */
 const IDEAS = [
@@ -32,13 +33,24 @@ interface Props {
   onMic: () => void;
   /** False if nothing came of it, so the words can stay for another go. */
   onSend: (text: string, source: "typed" | "tap") => boolean;
+  /** Nobody in this browser has called anything yet. */
+  firstTime: boolean;
 }
+
+/** Typing stops dead at the limit, so say how close it is. */
+const COUNT_FROM = 160;
 
 /** Somebody was in the middle of typing when the last race ended. */
 let midSentence = false;
 
-export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSend }: Props) {
+export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSend, firstTime }: Props) {
   const input = useRef<HTMLInputElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  // The reason shows in small words above. A shake says where to look.
+  const refused = () => {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    form.current?.animate([0, -9, 8, -5, 3, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 340, easing: "ease-out" });
+  };
   useLayoutEffect(() => {
     const box = input.current;
     if (midSentence) box?.focus();
@@ -56,38 +68,46 @@ export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSen
     <div className="absolute inset-x-0 bottom-0 z-10 mx-auto flex max-w-[940px] items-center gap-7 px-4 pb-4 max-md:flex-col max-md:gap-3.5 max-md:pb-4 short:flex-row! short:gap-4! short:pb-3!">
       <MicButton mic={mic} state={micState} onClick={onMic} />
       <div className="flex min-w-0 flex-1 flex-col gap-3 max-md:w-full">
-        <div className={`text-milk max-md:text-center ${urgent ? "short:absolute short:bottom-full short:left-4 short:rounded-xl short:bg-ink short:px-3 short:py-1.5" : "short:hidden"}`}>
-          <p className="short:hidden font-display text-[clamp(19px,2.1vw,27px)] leading-tight [text-shadow:0_2px_0_rgb(27_20_49/.35)]">{live && talking ? "Go on…" : title}</p>
-          <p className="text-[15px] leading-snug text-balance text-milk/95" role="status">{hint ?? (live ? <>Try “{example}”.</> : more)}</p>
+        {/* The ground under it can be anything from grass to fresh snow, so the words bring their own background. */}
+        <div className={`w-fit rounded-xl bg-ink/80 px-3.5 py-2 text-milk max-md:self-center max-md:text-center ${urgent ? "short:absolute short:bottom-full short:left-4 short:bg-ink short:px-3 short:py-1.5" : "short:hidden"}`}>
+          <p className="short:hidden font-display text-[clamp(19px,2.1vw,27px)] leading-tight">{live && talking ? "Go on…" : title}</p>
+          <p className={`text-[15px] leading-snug text-balance ${hint ? "font-bold text-sun" : "text-milk/95"}`} role="status">{hint ?? (live ? <>Try “{example}”.</> : more)}</p>
         </div>
         <form
+          ref={form}
           className="sticker-sm flex items-center gap-1 rounded-full bg-milk p-1.5 pl-5 text-ink"
           onSubmit={(e) => {
             e.preventDefault();
             if (!text.trim()) return;
             if (onSend(text.trim(), "typed")) setText("");
+            else refused();
           }}
         >
           <input
             ref={input}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            maxLength={200}
+            maxLength={MAX_TYPED}
             aria-label="Type what happens in the race"
             placeholder={`…or type it: ${example}`}
             enterKeyHint="send"
             autoComplete="off"
             className="min-w-0 flex-1 bg-transparent text-[17px] font-semibold outline-none placeholder:text-ink/55"
           />
+          {text.length > COUNT_FROM && (
+            <span className={`shrink-0 px-1 text-[13px] font-bold tabular-nums ${text.length >= MAX_TYPED ? "text-tomato" : "text-ink/55"}`} aria-live="polite">{MAX_TYPED - text.length} left</span>
+          )}
           <button type="submit" aria-label="Make it happen" className="press grid size-10 shrink-0 place-items-center rounded-full bg-tomato text-milk hover:bg-[#ff6142]"><SendIcon /></button>
         </form>
-        <div className="scrollbar-none short:hidden [mask-image:linear-gradient(90deg,#000_93%,transparent)] -mx-4 flex gap-2 overflow-x-auto px-4 pt-0.5 pb-1.5 md:mx-0 md:px-0" aria-label="Ideas. Press one and it happens.">
-          {ideas.map((idea) => (
+        <div className="scrollbar-none short:hidden [mask-image:linear-gradient(90deg,#000_93%,transparent)] -mx-4 flex gap-2 overflow-x-auto px-4 pt-1 pb-1.5 md:mx-0 md:px-0" aria-label="Ideas. Press one and it happens.">
+          {firstTime && <span className="shrink-0 self-center rounded-full bg-ink px-2.5 py-1 text-[14px] font-bold text-sun">Try one:</span>}
+          {ideas.map((idea, i) => (
             <button
               key={idea}
               type="button"
-              onClick={() => { onSend(idea, "tap"); setStart((s) => s + 1 + ideas.indexOf(idea)); }}
-              className="press shrink-0 rounded-full border-[2.5px] border-ink bg-cream px-3 py-1 text-[14px] font-bold text-ink hover:bg-white"
+              onClick={() => { if (!onSend(idea, "tap")) refused(); setStart((s) => s + 1 + ideas.indexOf(idea)); }}
+              className={`press shrink-0 rounded-full border-[2.5px] border-ink px-3 py-1 text-[14px] font-bold text-ink ${firstTime && i === 0 ? "bg-sun hover:bg-[#ffd34f]" : "bg-cream hover:bg-white"}`}
+              style={firstTime && i === 0 ? { animation: "nudge 1.5s ease-in-out infinite" } : undefined}
             >
               {idea}
             </button>

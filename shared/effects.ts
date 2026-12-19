@@ -1,4 +1,4 @@
-import { targetName } from "./cast";
+import { EVERYONE, targetName } from "./cast";
 
 /** One thing that happens in the race because somebody said it. */
 export interface GameEvent {
@@ -7,6 +7,8 @@ export interface GameEvent {
   who?: number;
   /** Second racer, for kicks, swaps and piggybacks. */
   other?: number;
+  /** Racer ids that EVERYONE leaves out: "everyone except Kevin". */
+  except?: number[];
   /** A word from the allow-list in things.ts. */
   thing?: string;
   size?: "giant" | "tiny";
@@ -98,8 +100,8 @@ export function describe(event: GameEvent): string {
   const { effect } = event;
   if (effect in WORLD_TEXT) return WORLD_TEXT[effect as keyof typeof WORLD_TEXT];
   const thing = event.thing ? withArticle(event.size ? `${event.size} ${event.thing}` : event.thing) : "a mystery crate";
-  const who = event.who === undefined ? "" : targetName(event.who);
-  const other = event.other === undefined ? "" : targetName(event.other);
+  const who = event.who === undefined ? "" : groupName(event.who, event.except);
+  const other = event.other === undefined ? "" : groupName(event.other, event.except);
   const otherInline = event.other !== undefined && event.other < 0 ? other.charAt(0).toLowerCase() + other.slice(1) : other;
   if (effect === "love" && (other || event.thing)) return `${who} falls in love with ${other ? otherInline : thing}`;
   if (effect in SELF_TEXT) return `${who} ${SELF_TEXT[effect as keyof typeof SELF_TEXT]}`;
@@ -108,7 +110,7 @@ export function describe(event: GameEvent): string {
     case "eat": return `${who} gobbles ${thing}`;
     case "ride": return `${who} rides ${thing}`;
     case "tripOver": return `${who} trips over ${thing}`;
-    case "drop": return `${capital(thing)} ${event.thing && isPlural(event.thing) ? "land" : "lands"} on ${whoInline(event.who)}`;
+    case "drop": return `${capital(thing)} ${event.thing && isPlural(event.thing) ? "land" : "lands"} on ${whoInline(event.who, event.except)}`;
     case "chasedBy": return `${who} is chased by ${thing}`;
     case "eatenBy": return `${who} is swallowed by ${thing}`;
     case "become": return `${who} turns into ${thing}`;
@@ -120,8 +122,15 @@ export function describe(event: GameEvent): string {
 }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-function whoInline(who?: number): string {
+function whoInline(who?: number, except?: number[]): string {
   if (who === undefined) return "the track";
-  const name = targetName(who);
+  const name = groupName(who, except);
   return who < 0 ? name.charAt(0).toLowerCase() + name.slice(1) : name;
+}
+
+/** "Everyone but Kevin and Grandma" */
+function groupName(target: number, except?: number[]): string {
+  if (target !== EVERYONE || !except?.length) return targetName(target);
+  const names = except.map(targetName);
+  return `${targetName(target)} but ${names.length < 2 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`}`;
 }
