@@ -141,6 +141,8 @@ export class Mic {
       if (event.type === "start") {
         this.speaking = true;
         this.tell();
+        // After a long quiet the pass may have run out: fetch the next one while they talk, not after.
+        void this.transcriber.ready().catch(() => undefined);
       } else if (event.type === "pause") {
         const abort = new AbortController();
         const result = this.transcriber.transcribe(event.audio, abort.signal);

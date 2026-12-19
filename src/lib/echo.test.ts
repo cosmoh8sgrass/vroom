@@ -12,3 +12,11 @@ test.each(["Kevin takes the lead!", "nobody can believe it", "Moose is taking a 
 test.each(["Kevin takes a nap", "Crab is dancing with Grandma", "Toast trips over a trombone"])("%s is somebody calling the race", (heard) => {
   expect(echoes(heard, spoken)).toBe(false);
 });
+
+test.each([
+  ["Moose takes the lead", "Kevin takes the lead! Nobody can believe it."],
+  ["Toast slips on a banana", "Moose slips on a banana!"],
+  ["Nana takes the lead", "Kevin takes the lead! Nobody can believe it."],
+])("%s, right after we said %s, names somebody else and is a call", (heard, line) => {
+  expect(echoes(heard, [line])).toBe(false);
+});

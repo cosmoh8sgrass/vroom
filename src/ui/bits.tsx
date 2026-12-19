@@ -105,7 +105,8 @@ export function SoundButton() {
       }}
     >
       <SoundIcon on={sound.on} />
-      {waiting && <span className="max-sm:hidden short:hidden">Tap for sound</span>}
+      {/* A track's header has to stay clear of the progress strip, so there the words give way to the watchers and the replay. */}
+      {waiting && <span className="max-sm:hidden short:hidden group-has-[[data-watching]]/head:hidden group-has-[[data-replay]]/head:hidden">Tap for sound</span>}
     </Button>
   );
 }

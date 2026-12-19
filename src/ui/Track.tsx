@@ -25,6 +25,8 @@ const HOLD_SECONDS = 8;
 /** Set once this browser has made a call, so the ideas stop asking to be pressed. */
 const CALLED_KEY = "called-it:called";
 const TEXT_LINK = "font-bold text-cream underline decoration-2 underline-offset-4 hover:text-milk";
+/** The podium's buttons, smaller where the screen is low so they fit two to a row. */
+const ON_PODIUM = "py-3 low:px-3.5 low:py-1.5 low:text-[15px]";
 /** Races that run with nobody calling before the track goes quiet. */
 const IDLE_RACES = 4;
 /** An open mic that nobody calls into switches itself off. */
@@ -67,6 +69,14 @@ export function Track({ code }: { code: string }) {
     return () => { made.destroy(); setShow(null); };
   }, []);
   const snapshot = useSyncExternalStore(show?.subscribe ?? never, show?.getSnapshot ?? empty);
+  // The near lane stays above the desk, however many lines its words take this time.
+  const deskBox = useCallback((box: HTMLDivElement | null) => {
+    const desk = box?.firstElementChild;
+    if (!show || !desk) return;
+    const watch = new ResizeObserver(() => show.stage.setDesk(Math.ceil(desk.getBoundingClientRect().height)));
+    watch.observe(desk);
+    return () => watch.disconnect();
+  }, [show]);
 
   const [hint, setHint] = useState<string | null>(null);
   const hintTimer = useRef(0);
@@ -173,6 +183,14 @@ export function Track({ code }: { code: string }) {
     return () => { document.removeEventListener("visibilitychange", hide); clearInterval(timer); };
   }, [mic, micState, tell]);
   useEffect(() => { show?.setMicLive(micState === "live"); }, [show, micState]);
+  // A mic that drops out on its own (a phone call, a lost headset) passes through "off" on the way, and
+  // the desk only says what it is now, so without this it looks as if the button had never been pressed.
+  const micWas = useRef<MicState>("off");
+  useEffect(() => {
+    if (micState === "off") return;
+    if (micWas.current === "live" && (micState === "missing" || micState === "unavailable")) tell("Your mic went off. Tap to try again.");
+    micWas.current = micState;
+  }, [micState, tell]);
 
   // Space works the mic, unless somebody is typing or on a button.
   useEffect(() => {
@@ -254,19 +272,22 @@ export function Track({ code }: { code: string }) {
     <main className="relative h-full overflow-hidden bg-sun select-none" onPointerDown={() => { idle.current = 0; }}>
       <h1 className="sr-only">Called It: a race where whatever the commentator says happens</h1>
       <canvas ref={canvas} className="absolute inset-0 size-full" aria-hidden />
-      <header className="group/head absolute inset-x-0 top-0 z-30 flex items-start justify-between p-4 short:p-2.5">
-        <Logo className="shrink-0" />
+      {/* Above the podium's words, so the invite card opens over them. Only the buttons take clicks. */}
+      <header className="group/head pointer-events-none absolute inset-x-0 top-0 z-40 flex items-start justify-between p-4 *:pointer-events-auto short:p-2.5">
+        <Logo className="shrink-0 max-[359px]:shrink" />
         <div className="flex items-center gap-2.5 sm:gap-3.5">
           {view && <Watching code={code} />}
-          {/* A narrow phone has no room for both. The podium has its own replay button. */}
+          {/* The progress strip stops 340 px short of the right edge (Stage.drawStrip), so the words only show where
+              they fit, and a narrow phone has no room for both. The podium has its own replay button. */}
           {lastCalled && !over && (
             <NewTab
               href={`/replay/${lastCalled.id}`}
               aria-label={`Watch race ${lastCalled.number} again`}
               title={`Watch race ${lastCalled.number} again`}
-              className="max-xl:px-3 max-[409px]:group-has-[[data-watching]]/head:hidden"
+              className="max-[1400px]:px-3 group-has-[[data-watching]]/head:px-3 max-[409px]:group-has-[[data-watching]]/head:hidden"
+              data-replay
             >
-              <ReplayIcon /><span className="max-xl:hidden">Replay of race {lastCalled.number}</span>
+              <ReplayIcon /><span className="max-[1400px]:hidden group-has-[[data-watching]]/head:hidden">Replay of race {lastCalled.number}</span>
             </NewTab>
           )}
           <Invite />
@@ -276,20 +297,23 @@ export function Track({ code }: { code: string }) {
 
       <CaptionBand caption={snapshot.caption} talking={talking && snapshot.phase !== "podium"} pictures={view?.pictures} />
       <Countdown count={snapshot.count} />
-      {snapshot.phase !== "podium" && <Desk mic={mic} micState={micState} talking={talking} hint={hint} text={text} setText={setText} onMic={toggleMic} onSend={send} firstTime={!veteran} />}
+      {snapshot.phase !== "podium" && <div ref={deskBox} className="contents"><Desk mic={mic} micState={micState} talking={talking} hint={hint} text={text} setText={setText} onMic={toggleMic} onSend={send} firstTime={!veteran} /></div>}
 
       <Result snapshot={snapshot} recap={view?.recapText ?? null} caller={view ? podiumCaller(show, view.calls, snapshot.finishers) : null}>
-        <Button tone="tomato" className="px-6 py-3 text-lg max-sm:px-4 max-sm:text-base" onClick={skip}>
+        <Button tone="tomato" className={`px-6 text-lg max-sm:px-4 max-sm:text-base ${ON_PODIUM}`} onClick={skip}>
           {resting ? "Still there? Race again" : `Next race${snapshot.podiumFor < nextAt ? ` in ${nextAt - snapshot.podiumFor}` : ""}`}
         </Button>
         {view && view.calls.length > 0 && (
           <>
-            <NewTab href={`/replay/${view.id}`} tone="sun" className="py-3" onClick={hold}><ReplayIcon />Watch the replay</NewTab>
-            <AddVoice key={view.id} raceId={view.id} takes={takes} tell={tell} spoken={view.calls.filter((c) => c.source === "voice" && (show?.isMine(c.id) ?? false)).map((c) => c.atMs)} />
+            <NewTab href={`/replay/${view.id}`} tone="sun" className={ON_PODIUM} onClick={hold}>
+              <ReplayIcon /><span className="low:hidden">Watch the replay</span><span className="hidden low:inline">Replay</span>
+            </NewTab>
+            {/* The server takes a voice only once it has settled who won. */}
+            {view.result && <AddVoice key={view.id} raceId={view.id} takes={takes} tell={tell} spoken={view.calls.filter((c) => c.source === "voice" && (show?.isMine(c.id) ?? false)).map((c) => c.atMs)} />}
           </>
         )}
-        {micState === "live" && <Button className="py-3 text-tomato!" onClick={toggleMic}><MicIcon className="size-5" />On air</Button>}
-        <div className="flex w-full flex-wrap items-center gap-x-5 gap-y-2 tall:justify-center">
+        {micState === "live" && <Button className={`text-tomato! ${ON_PODIUM}`} onClick={toggleMic}><MicIcon className="size-5" />On air</Button>}
+        <div className="flex w-full flex-wrap items-center gap-x-5 gap-y-2 tall:justify-center low:gap-x-3 low:gap-y-1 low:text-[15px]">
           {view && view.calls.length > 0 && <CopyReplay key={view.id} raceId={view.id} onCopy={hold} />}
           <Link to="/museum" className={TEXT_LINK}>Things people called</Link>
         </div>
@@ -406,5 +430,5 @@ function AddVoice({ raceId, takes, spoken, tell }: VoiceProps) {
     }
   };
   if (spoken.length === 0) return null;
-  return <Button tone="mint" className="py-3" disabled={voice !== "idle"} onClick={() => void addVoice()}>{voice === "saved" ? "Your voice is in it" : voice === "saving" ? "Adding…" : "Put my voice in it"}</Button>;
+  return <Button tone="mint" className={ON_PODIUM} disabled={voice !== "idle"} onClick={() => void addVoice()}>{voice === "saved" ? "Your voice is in it" : voice === "saving" ? "Adding…" : "Put my voice in it"}</Button>;
 }

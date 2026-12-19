@@ -11,8 +11,10 @@ export class Sharpness {
   private settled = false;
 
   /** True when the ceiling just changed and the canvas needs new pixels. ratio: what the canvas uses now. */
-  frame(dt: number, ratio: number): boolean {
+  frame(seconds: number, ratio: number): boolean {
     if (this.settled) return false;
+    // Coming back from another tab, or a stall while something loads, is one long frame that says nothing about the drawing.
+    const dt = Math.min(seconds, 0.25);
     this.pace += (dt - this.pace) * 0.05;
     const trial = this.trial;
     if (trial) {

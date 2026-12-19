@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { THINGS } from "../shared/things";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { env, internalAction,internalMutation, internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { env, internalAction,internalMutation, internalQuery, query, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { limiter, placeOf } from "./limits";
 
 /** A drawing cut off by a restart never reports back, so after this long it counts as failed. */
@@ -44,50 +44,91 @@ export async function picturesFor(ctx: QueryCtx, words: string[]) {
 
 interface Prediction { id?: string; status?: string; output?: string | string[] }
 
+// A busy Treg can take minutes over a picture. Giving up would leave it blank until somebody
+// says the word again after RETRY_AFTER_MS, so it is looked at again for a while, well inside that.
+const LOOK_AGAIN_MS = 5000;
+const LOOKS = 24;
+/** Pictures asked for together are spaced out, so they don't all queue at Treg at once. */
+const APART_MS = 700;
+
+const tregHeaders = (token: string) => ({ "X-Treg-Token": token, "Content-Type": "application/json", "X-Treg-Route-Max-Cost": "0.004" });
+const stillDrawing = (p: Prediction) => !["succeeded", "failed", "canceled"].includes(p.status ?? "");
+
+async function lookUp(token: string, now: Prediction): Promise<Prediction> {
+  const poll = await fetch(`https://treg.to/call/replicate.predictions.get?id=${encodeURIComponent(now.id ?? "")}`, { headers: tregHeaders(token) });
+  return poll.ok ? ((await poll.json()) as Prediction) : now;
+}
+
 /** Draw one thing with FLUX Schnell through Treg. Usually takes about a second. */
 export const draw = internalAction({
   args: { word: v.string(), askedAt: v.number() },
   handler: async (ctx, { word, askedAt }) => {
-    try {
-      const token = env.TREG_TOKEN;
-      if (!token || !THINGS.has(word)) throw new Error("not drawable");
-      const headers = { "X-Treg-Token": token, "Content-Type": "application/json", "X-Treg-Route-Max-Cost": "0.004" };
+    await follow(ctx, word, LOOKS, async (token) => {
       const prompt =
-        `Cartoon sticker of a single ${word}, thick dark navy outline, flat bright colours, simple bold shapes, funny, ` +
-        `whole object visible and centred, side view, isolated on a plain pure white background, no text, no shadow`;
+        `Cartoon sticker of a single ${word} in its natural real-life colours, bright saturated cartoon colours, thick black outline, ` +
+        `simple bold shapes, funny, whole object visible and centred, side view, isolated on a plain pure white background, no text, no shadow`;
       const submit = await fetch("https://treg.to/call/replicate.image-gen.flux-schnell", {
         method: "POST",
         // Treg answers a repeated key from memory, and by then the picture's link is dead. So every ask has its own.
-        headers: { ...headers, Prefer: "wait=10", "Idempotency-Key": `called-it-${word.replace(/[^a-z]+/g, "-")}-${askedAt}` },
+        headers: { ...tregHeaders(token), Prefer: "wait=10", "Idempotency-Key": `called-it-${word.replace(/[^a-z]+/g, "-")}-${askedAt}` },
         body: JSON.stringify({ input: { prompt, num_outputs: 1, aspect_ratio: "1:1", output_format: "webp" } }),
       });
       if (!submit.ok) throw new Error(`Treg said ${submit.status}: ${(await submit.text()).slice(0, 200)}`);
       let prediction = (await submit.json()) as Prediction;
-      for (let i = 0; i < 40 && !["succeeded", "failed", "canceled"].includes(prediction.status ?? ""); i++) {
+      for (let i = 0; i < 40 && stillDrawing(prediction) && prediction.id; i++) {
         await new Promise((r) => setTimeout(r, 400));
-        const poll = await fetch(`https://treg.to/call/replicate.predictions.get?id=${encodeURIComponent(prediction.id ?? "")}`, { headers });
-        if (poll.ok) prediction = (await poll.json()) as Prediction;
+        prediction = await lookUp(token, prediction);
       }
-      const url = Array.isArray(prediction.output) ? prediction.output[0] : prediction.output;
-      if (prediction.status !== "succeeded" || !url) throw new Error(`picture ${prediction.status ?? "timed out"}`);
-      // Treg's links expire, so the picture is copied into Convex storage.
-      const image = await fetch(url);
-      const blob = await image.blob();
-      if (!image.ok || !blob.type.startsWith("image/") || blob.size > 3_000_000) throw new Error("bad picture file");
-      await ctx.runMutation(internal.things.drawn, { word, imageId: await ctx.storage.store(blob) });
-    } catch (error) {
-      console.error(`Could not draw "${word}":`, error instanceof Error ? error.message : error);
-      await ctx.runMutation(internal.things.drawn, { word });
-    }
+      return prediction;
+    });
     return null;
   },
 });
+
+/** Look again at a picture Treg was still drawing. */
+export const look = internalAction({
+  args: { word: v.string(), id: v.string(), looksLeft: v.number() },
+  handler: async (ctx, { word, id, looksLeft }) => {
+    await follow(ctx, word, looksLeft - 1, async (token) => await lookUp(token, { id, status: "processing" }));
+    return null;
+  },
+});
+
+/** Keep the finished picture, come back later for one still being drawn, or give up on it. */
+async function follow(ctx: ActionCtx, word: string, looksLeft: number, ask: (token: string) => Promise<Prediction>) {
+  try {
+    const token = env.TREG_TOKEN;
+    if (!token || !THINGS.has(word)) throw new Error("not drawable");
+    const prediction = await ask(token);
+    if (stillDrawing(prediction) && prediction.id && looksLeft > 0) {
+      await ctx.scheduler.runAfter(LOOK_AGAIN_MS, internal.things.look, { word, id: prediction.id, looksLeft });
+      return;
+    }
+    const url = Array.isArray(prediction.output) ? prediction.output[0] : prediction.output;
+    if (prediction.status !== "succeeded" || !url) throw new Error(`picture ${stillDrawing(prediction) ? "never finished" : prediction.status}`);
+    // Treg's links expire, so the picture is copied into Convex storage.
+    const image = await fetch(url);
+    const blob = await image.blob();
+    if (!image.ok || !blob.type.startsWith("image/") || blob.size > 3_000_000) throw new Error("bad picture file");
+    await ctx.runMutation(internal.things.drawn, { word, imageId: await ctx.storage.store(blob) });
+  } catch (error) {
+    console.error(`Could not draw "${word}":`, error instanceof Error ? error.message : error);
+    await ctx.runMutation(internal.things.drawn, { word });
+  }
+}
 
 export const drawn = internalMutation({
   args: { word: v.string(), imageId: v.optional(v.id("_storage")) },
   handler: async (ctx, { word, imageId }) => {
     const row = await ctx.db.query("things").withIndex("by_word", (q) => q.eq("word", word)).unique();
-    if (row) await ctx.db.patch("things", row._id, imageId ? { status: "ready", imageId } : { status: "failed" });
+    if (!row) return null;
+    if (!imageId) {
+      // A redraw that failed leaves the old picture up.
+      if (!row.imageId) await ctx.db.patch("things", row._id, { status: "failed" });
+      return null;
+    }
+    if (row.imageId) await ctx.storage.delete(row.imageId);
+    await ctx.db.patch("things", row._id, { status: "ready", imageId });
     return null;
   },
 });
@@ -128,7 +169,30 @@ export const prepare = internalMutation({
       const askedAt = Date.now();
       if (row) await ctx.db.patch("things", row._id, { status: "drawing", attempts, lastAttemptAt: askedAt });
       else await ctx.db.insert("things", { word, status: "drawing", firstCaster: "The house", count: 0, attempts, lastAttemptAt: askedAt });
-      await ctx.scheduler.runAfter(started * 700, internal.things.draw, { word, askedAt });
+      await ctx.scheduler.runAfter(started * APART_MS, internal.things.draw, { word, askedAt });
+      started++;
+    }
+    return started;
+  },
+});
+
+/**
+ * Draw finished pictures again after the prompt changes: the given words, or every one, at about
+ * $0.003 each. Run once per deployment: npx convex run things:redraw
+ */
+export const redraw = internalMutation({
+  args: { words: v.optional(v.array(v.string())) },
+  handler: async (ctx, { words }) => {
+    const rows = words
+      ? await Promise.all(words.map(async (word) => await ctx.db.query("things").withIndex("by_word", (q) => q.eq("word", word)).unique()))
+      : await ctx.db.query("things").withIndex("by_status", (q) => q.eq("status", "ready")).take(1200);
+    let started = 0;
+    for (const row of rows) {
+      // It stays "ready" so the old picture is shown until the new one replaces it.
+      if (row?.status !== "ready") continue;
+      const askedAt = Date.now();
+      await ctx.db.patch("things", row._id, { attempts: row.attempts + 1, lastAttemptAt: askedAt });
+      await ctx.scheduler.runAfter(started * APART_MS, internal.things.draw, { word: row.word, askedAt });
       started++;
     }
     return started;

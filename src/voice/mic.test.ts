@@ -1,11 +1,51 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { Mic } from "./mic";
 import { RATE } from "./segmenter";
+import { Transcriber } from "./transcribe";
 
 const tone = (ms: number) => Float32Array.from({ length: (RATE * ms) / 1000 }, (_, i) => Math.sin(i * 0.13) * 0.2);
 const hush = (ms: number) => Float32Array.from({ length: (RATE * ms) / 1000 }, (_, i) => (((i * 7919) % 101) / 50 - 1) * 0.002);
 
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+test("asks for the pass as soon as somebody starts talking, not when the phrase is ready to send", () => {
+  let asked = 0;
+  const mic = new Mic(
+    { ready: async () => { asked++; return "pass"; }, transcribe: () => new Promise<string>(() => undefined) },
+    { state: () => undefined, talking: () => undefined, heard: () => undefined, trouble: () => undefined },
+  );
+  mic["take"](hush(300));
+  expect(asked).toBe(0);
+  mic["take"](tone(100));
+  expect(asked).toBe(1);
+});
+
+test("a phrase whose words never come back is dropped, and the talking sign and later phrases carry on", async () => {
+  vi.useFakeTimers();
+  const answers = [null, { text: "Toast explodes" }];
+  vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+    const answer = answers.shift();
+    if (answer) return Promise.resolve(new Response(JSON.stringify(answer)));
+    // Never answers, like a request lost on a bad connection, until it is called off.
+    return new Promise((_, fail) => init.signal!.addEventListener("abort", () => fail(init.signal!.reason as Error)));
+  });
+  const heard: string[] = [];
+  const talking: boolean[] = [];
+  const trouble: unknown[] = [];
+  const mic = new Mic(new Transcriber(async () => ({ status: "ok", token: "pass", lastsMs: 100_000 })), {
+    state: () => undefined, talking: (t) => talking.push(t), heard: (h) => heard.push(h.text), trouble: (e) => trouble.push(e),
+  });
+  const say = (...sound: Float32Array[]) => sound.forEach((s) => mic["take"](s));
+
+  say(hush(300), tone(600), hush(700));
+  await vi.advanceTimersByTimeAsync(100);
+  say(tone(600), hush(700));
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(heard).toEqual(["Toast explodes"]);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(trouble).toHaveLength(1);
+  expect(talking.at(-1)).toBe(false);
+});
 
 test("phrases reach the race in the order they were said, and one that never comes back holds the rest only briefly", async () => {
   vi.useFakeTimers();

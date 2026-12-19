@@ -48,6 +48,16 @@ test("a machine that has used up its passes can't take everyone else's", async (
   expect(await ask(t.withRequestMetadata({ ip: "198.51.100.4" }), BEN)).toBe("ok");
 });
 
+test("asking for a pass while the whole site is busy doesn't use up the household's day", async () => {
+  const t = setup();
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  const home = t.withRequestMetadata({ ip: "203.0.113.7" });
+  for (let i = 0; i < 150; i++) expect(await t.mutation(internal.voice.allowMic, { casterId: `rush-${i}` })).toBe("ok");
+  for (let i = 0; i < 400; i++) expect(await home.mutation(internal.voice.allowMic, { casterId: `home-${i}` })).toBe("busy");
+  vi.setSystemTime(Date.now() + 60_000);
+  expect(await home.mutation(internal.voice.allowMic, { casterId: BEN })).toBe("ok");
+});
+
 test("a race people called is summed up out loud, once", async () => {
   const t = setup();
   assemblyWorks();

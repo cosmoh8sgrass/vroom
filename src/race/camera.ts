@@ -17,6 +17,8 @@ export class Camera {
   /** Seconds since each runner was last named. */
   private named = RACERS.map(() => Infinity);
   private newest = -1;
+  /** Whether the newest named runner gets the wide shot. Null until the next frame, which decides. */
+  private wide: boolean | null = null;
   private punched = { id: -1, age: PUNCH_FOR };
 
   constructor(private readonly view: View) {}
@@ -33,6 +35,7 @@ export class Camera {
     this.view.cam = this.left * this.view.ppu;
     this.named = RACERS.map(() => Infinity);
     this.newest = -1;
+    this.wide = null;
     this.punched = { id: -1, age: PUNCH_FOR };
   }
 
@@ -40,6 +43,7 @@ export class Camera {
   name(id: number): void {
     this.named[id] = 0;
     this.newest = id;
+    this.wide = null;
   }
 
   /** Your own call landed: a quick push in on whoever it was about. */
@@ -64,14 +68,20 @@ export class Camera {
     this.punched.age += dt;
     this.named = this.named.map((age) => age + dt);
     const fresh = (id: number) => this.named[id] < (busy[id] ? NAMED_MOST : NAMED_FOR);
-    const focus = this.newest >= 0 && fresh(this.newest) ? xs[this.newest] : null;
+    // Decided once, on what was on screen when they were named: a runner already in view stays in view
+    // anyway, and asking again every frame zooms in and out all race long.
+    if (this.newest >= 0 && this.wide === null) {
+      const at = this.screen(xs[this.newest]);
+      this.wide = at < v.w * 0.12 || at > v.w;
+    }
+    const focus = this.newest >= 0 && this.wide && fresh(this.newest) ? xs[this.newest] : null;
     // Everyone who is leading, or has just had something happen to them, stays in view.
     const must = [xs[order[0]], xs[order[1]], xs[order[2]], ...xs.filter((_, id) => busy[id] || fresh(id))];
     let high = Math.max(...must);
     let low = Math.max(Math.min(...must), high - base * 1.15);
-    // Somebody just named at the back of the shot, or out of it: a wider view with room around them,
-    // and if even that is not enough, the leaders can wait.
-    const stretch = focus !== null && focus < low + base * 0.2;
+    // Somebody just named out of the shot, or about to drop off its back edge: a wider view with room
+    // around them, and if even that is not enough, the leaders can wait.
+    const stretch = focus !== null;
     if (stretch) {
       low = Math.max(Math.min(...must), high - base * 2.1);
       if (focus < low) {

@@ -13,6 +13,8 @@ export const allowMic = internalMutation({
   args: { casterId: v.string() },
   handler: async (ctx, { casterId }): Promise<"ok" | "busy" | "spent"> => {
     if (!(await limiter.limit(ctx, "micToken", { key: casterId })).ok) return "busy";
+    // Look before spending the place's pass: a rush that refuses everyone shouldn't also use up a household's day.
+    if (!(await limiter.check(ctx, "micTokenSite")).ok) return "busy";
     const place = await placeOf(ctx);
     if (place && !(await limiter.limit(ctx, "micTokenPlace", { key: place })).ok) return "spent";
     if (!(await limiter.limit(ctx, "micTokenSite")).ok) return "busy";

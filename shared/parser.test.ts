@@ -221,6 +221,8 @@ const LINES: [said: string, happens: string[]][] = [
   ["the track is slippery", ["It snows"]],
   ["oil on the track", ["It snows"]],
   ["nobody move", ["Everyone stops dead"]],
+  ["nobody moves a muscle!", ["Everyone stops dead"]],
+  ["nobody moves faster than kevin", ["Kevin speeds up"]],
 ];
 
 describe("commentary becomes events", () => {
@@ -262,6 +264,10 @@ test("'does not', 'won't' and 'cannot' stop the thing from happening", () => {
     ["Grandma won't wake up", "lead"], ["Kevin won't fall over", "lead"], ["Kevin won't fall over", "trip"],
   ];
   for (const [said, effect] of lines) expect(parseCall(said).events.map((e) => e.effect), said).not.toContain(effect);
+});
+
+test("'nobody moves' halfway through a sentence doesn't stop the race", () => {
+  for (const said of ["nobody moves like grandma", "nobody moves faster than kevin"]) expect(parseCall(said).events.map((e) => e.effect), said).not.toContain("stop");
 });
 
 test("only allow-listed words are ever treated as things", () => {

@@ -16,6 +16,16 @@ function tregWorks() {
       : new Response(picture()),
   );
 }
+/** Treg is busy: the picture is still being drawn the first `slow` times anyone asks after it. */
+function tregIsSlow(slow: number) {
+  vi.stubEnv("TREG_TOKEN", "test");
+  let asked = 0;
+  network.mockImplementation(async (url) =>
+    !url.startsWith("https://treg.to/")
+      ? new Response(picture())
+      : Response.json(asked++ < slow ? { id: "p1", status: "processing" } : { id: "p1", status: "succeeded", output: ["https://pictures.example/1.webp"] }),
+  );
+}
 function tregIsDown() {
   vi.stubEnv("TREG_TOKEN", "test");
   network.mockImplementation(async () => new Response("down", { status: 503 }));
@@ -121,6 +131,44 @@ test("a picture that failed is tried again later, and not for ever", async () =>
     await settle(t);
   }
   expect(await thing(t, "piano")).toMatchObject({ status: "failed", attempts: 5 });
+});
+
+test("a picture the drawing service is slow with still arrives, and one that never comes is given up on", async () => {
+  const t = setup();
+  tregIsSlow(50);
+  await shout(t, "Kevin is hit by a piano");
+  await settle(t);
+  expect(await thing(t, "piano")).toMatchObject({ status: "ready", attempts: 1 });
+
+  tregIsSlow(Infinity);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await shout(t, "Kevin is hit by an anvil");
+  await settle(t);
+  expect(await thing(t, "anvil")).toMatchObject({ status: "failed", attempts: 1 });
+});
+
+test("pictures can be drawn again, and the old one stays up until a new one is in", async () => {
+  const t = setup();
+  tregWorks();
+  await shout(t, "Kevin is hit by a piano");
+  await shout(t, "Kevin is hit by an anvil");
+  await settle(t);
+  const files = async () => await t.run(async (ctx) => (await ctx.db.system.query("_storage").take(10)).length);
+  const first = (await thing(t, "piano"))!.imageId;
+  vi.advanceTimersByTime(MINUTE_MS);
+  expect(await t.mutation(internal.things.redraw, {})).toBe(2);
+  expect(await thing(t, "piano")).toMatchObject({ status: "ready", imageId: first });
+  await settle(t);
+  const second = (await thing(t, "piano"))!.imageId;
+  expect(second).not.toBe(first);
+  expect(await files()).toBe(2);
+
+  tregIsDown();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(await t.mutation(internal.things.redraw, { words: ["piano", "shark"] })).toBe(1);
+  await settle(t);
+  expect(await thing(t, "piano")).toMatchObject({ status: "ready", imageId: second });
+  expect(await files()).toBe(2);
 });
 
 test("a picture whose drawing died halfway doesn't stay blank for ever", async () => {

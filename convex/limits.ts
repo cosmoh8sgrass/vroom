@@ -41,9 +41,9 @@ export const limiter = new RateLimiter(components.rateLimiter, {
   recapPlace: { kind: "fixed window", rate: 60, period: DAY },
   recapSite: { kind: "fixed window", rate: 300, period: DAY },
   recording: { kind: "token bucket", rate: 10, period: HOUR, capacity: 5 },
-  // Keyed by place and race: friends on one Wi-Fi can each add a voice, but one
-  // machine never holds more than half of a replay's six.
-  recordingPlace: { kind: "token bucket", rate: 3, period: DAY, capacity: 3 },
+  // Keyed by place and race: four friends on one Wi-Fi can each add a voice, and
+  // one machine still leaves two of a replay's six for somebody else.
+  recordingPlace: { kind: "token bucket", rate: 4, period: DAY, capacity: 4 },
   recordingSite: { kind: "fixed window", rate: 200, period: DAY },
 });
 

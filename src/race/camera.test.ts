@@ -52,6 +52,27 @@ describe("camera", () => {
     expect(Math.max(...after)).toBeLessThanOrEqual(v.w - 30);
   });
 
+  it("doesn't widen for a runner somebody named who is already in view", () => {
+    const v = phone();
+    const camera = new Camera(v);
+    camera.reset();
+    // Everyone running together, Kevin a few steps behind and well clear of the edge.
+    const pack = (t: number) => [600, 597, 594, 591, 588, 585].map((x) => x + RUN * t);
+    let t = 0;
+    for (; t < 3; t += FRAME) camera.follow(pack(t), ORDER, [false, false, false, false, false, false], true, FRAME);
+    const before = camera.units;
+    expect(camera.screen(pack(t)[5])).toBeGreaterThan(v.w * 0.2);
+
+    camera.name(5);
+    const units: number[] = [];
+    for (const end = t + 2.5; t < end; t += FRAME) {
+      camera.follow(pack(t), ORDER, [false, false, false, false, false, true], true, FRAME);
+      units.push(camera.units);
+      expect(camera.screen(pack(t)[5])).toBeGreaterThanOrEqual(30);
+    }
+    expect(Math.max(...units)).toBeLessThan(before * 1.02);
+  });
+
   it("starts each race sane, even after a frame with no positions", () => {
     const v = phone();
     const camera = new Camera(v);

@@ -32,16 +32,16 @@ test("nobody can add a voice before the race is over", async () => {
   expect(await filesKept(t)).toBe(0);
 });
 
-test("one machine can hold at most half the voices in a replay", async () => {
+test("four friends on one Wi-Fi can each add a voice, and still leave room for somebody else", async () => {
   const t = setup();
-  const casters = ["a", "b", "c", "d", "e"].map((x) => `${x}-secret-browser-id`);
+  const casters = ["a", "b", "c", "d", "e", "f"].map((x) => `${x}-secret-browser-id`);
   const { recordings, share } = await finishedRace(t, casters);
-  const script = t.withRequestMetadata({ ip: "203.0.113.7" });
+  const home = t.withRequestMetadata({ ip: "203.0.113.7" });
   const answers: string[] = [];
-  for (const casterId of casters.slice(0, 4)) answers.push(await share(casterId, { from: script }));
-  expect(answers).toEqual(["saved", "saved", "saved", "refused"]);
-  expect(await share(casters[4], { from: t.withRequestMetadata({ ip: "198.51.100.4" }) })).toBe("saved");
-  expect(await recordings()).toHaveLength(4);
+  for (const casterId of casters.slice(0, 5)) answers.push(await share(casterId, { from: home }));
+  expect(answers).toEqual(["saved", "saved", "saved", "saved", "refused"]);
+  expect(await share(casters[5], { from: t.withRequestMetadata({ ip: "198.51.100.4" }) })).toBe("saved");
+  expect(await recordings()).toHaveLength(5);
 });
 
 test("a replay link shows nothing until the race has a result", async () => {

@@ -73,4 +73,23 @@ describe("show", () => {
     expect(after).not.toEqual(before);
     expect(screen.show.snapshot.finishers).toEqual(after);
   });
+
+  it("keeps the track on screen when a phone is turned while the desk is hidden", () => {
+    const screen = open(390, 844);
+    screen.show.stage.setDesk(288);
+    screen.show.stage.resize(844, 390);
+    const view = (screen.show.stage as unknown as { view: { top: number; bottom: number; h: number } }).view;
+    expect(view.top).toBeGreaterThan(0);
+    expect(view.bottom - view.top).toBeGreaterThanOrEqual(6 * 22);
+    expect(view.bottom).toBeLessThanOrEqual(view.h);
+  });
+
+  it("still knows which calls were yours after a visit to the museum", () => {
+    const before = open(1440, 900).show;
+    const text = "Kevin takes the lead";
+    const local = before.addLocal({ text, source: "typed", atMs: 0, events: parseCall(text).events, improvised: false, heardMs: null });
+    before.settle(local, "call-1");
+    before.destroy();
+    expect(open(1440, 900).show.isMine("call-1")).toBe(true);
+  });
 });

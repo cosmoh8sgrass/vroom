@@ -90,7 +90,9 @@ const PLAINLY: [RegExp, string][] = [
   [/^(?:(?:oh|no|and|but) )*wait\b(?! for)/g, " "],
   [/\bgets? on (\w+)(?:'s)? nerves\b/g, "annoys $1"],
   [/\b(?:isn't|is not|not|stops?) moving\b/g, "stops"],
-  [/\bnobody moves?\b/g, "everyone stops"],
+  [/\b(?:nobody|no one) (?:moves?|runs?|goes|is) (?:faster|quicker) than ((?:the )?\w+)/g, "$1 speeds up"],
+  // Only as the end of a phrase, so a "nobody moves like..." in the middle of a sentence leaves everyone running.
+  [/\bnobody moves?(?: a muscle)?(?=\s*(?:[.,;:!?]|$))/g, "everyone stops"],
   [/\b(?:is|are) tied(?: with)?(?! (?:up|to)\b)/g, "level with"],
   [/\bnothing but\b/g, " "],
   [/\brock (?:and|n) roll\b|\brock music\b/g, "music"],

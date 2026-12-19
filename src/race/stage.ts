@@ -43,6 +43,8 @@ export class Stage {
   private view: View = { w: 1, h: 1, cam: 0, ppu: 8, top: 1, bottom: 2, slant: 0, t: 0 };
   private camera = new Camera(this.view);
   private dpr = 1;
+  /** Until the page measures its own: room for one big button, which is all the replay has down there. */
+  private desk = 90;
   private sharpness = new Sharpness();
   /** Tick of a call made on this screen, until it lands. */
   private ownTick = -1;
@@ -69,18 +71,30 @@ export class Stage {
     this.dpr = Math.min(window.devicePixelRatio || 1, this.sharpness.ceiling);
     this.canvas.width = Math.round(w * this.dpr);
     this.canvas.height = Math.round(h * this.dpr);
-    const tall = h > w * 1.1;
-    const v = this.view;
-    // The call desk (src/ui/Desk.tsx) needs a fixed number of pixels however small the window is: one row when
-    // the window is short or wide, and on a narrow phone a stack of mic, words, box and ideas, taller where the
-    // words take more lines. Measured; change them together with the desk.
-    const desk = h <= 480 ? 80 : w >= 768 ? 196 : w < 375 ? 312 : w < 480 ? 288 : 267;
-    const bottom = h <= 480 ? h - desk : Math.min(tall ? h * 0.665 : Math.max(h * 0.66, h - 196), h - desk - 4);
-    // Lanes too thin to see a runner in are worse than stands that get squeezed.
-    const top = Math.min(h * (tall ? 0.36 : 0.41), bottom - 6 * 22);
-    Object.assign(v, { w, h, top, bottom, slant: tall ? 0.5 : 0.72 });
+    Object.assign(this.view, { w, h });
     this.pen = new Pen(this.c);
-    this.scenery.resize(v.top * (tall ? 0.115 : 0.135), this.dpr);
+    this.place();
+  }
+
+  /** Pixels at the bottom the page covers with its controls, measured there, so the near lane stays above them. */
+  setDesk(px: number): void {
+    if (px === this.desk) return;
+    this.desk = px;
+    // Only the lanes move. New canvas pixels would blank the picture until the next frame.
+    this.place();
+  }
+
+  private place(): void {
+    const v = this.view;
+    const tall = v.h > v.w * 1.1;
+    const lanes = 6 * 22;
+    const below = Math.min(tall ? v.h * 0.665 : v.h, v.h - this.desk - 4);
+    // Lanes too thin to see a runner in are worse than stands that get squeezed. The desk is hidden on the
+    // podium, so after a phone is turned its height is stale until it comes back, and must not push the track off.
+    const top = Math.max(v.h * 0.1, Math.min(v.h * (tall ? 0.36 : 0.41), below - lanes));
+    const bottom = Math.max(below, top + lanes);
+    Object.assign(v, { top, bottom, slant: tall ? 0.5 : 0.72 });
+    this.scenery.resize(top * (tall ? 0.115 : 0.135), this.dpr);
   }
 
   start(seed: number, calls: TimedCall[]): void {
@@ -633,7 +647,8 @@ export class Stage {
       }
       case "zap":
         if (t < 0.42) {
-          const j = Math.floor(t * 24) % 2 ? 9 : -9;
+          // Jumping 12 times a second it flashes, which is what reduced motion asks us not to do.
+          const j = !this.still && Math.floor(t * 24) % 2 ? 9 : -9;
           both(() => p.blob((g) => {
             g.moveTo(-12 + j, -700);
             g.lineTo(30 + j, -700);
@@ -920,7 +935,8 @@ export class Stage {
     const short = v.h <= 480;
     const small = v.w < 720 && !short;
     const x0 = small ? 34 : Math.max(170, v.w * 0.3);
-    const x1 = small ? v.w - 40 : Math.min(v.w * 0.7, v.w - 230);
+    // The header buttons fit in 300 px, as src/ui/Track.tsx keeps them; the flag and the leader's face stick out 20.
+    const x1 = small ? v.w - 40 : Math.min(v.w * 0.7, v.w - 340);
     const y = short ? 30 : small ? (tall ? 84 : 66) : 40;
     const size = v.w < 720 ? 27 : 34;
     c.strokeStyle = INK;
@@ -952,7 +968,8 @@ export class Stage {
     const t = (performance.now() - at) / 1000;
     c.fillStyle = `rgba(27,20,49,${0.82 * ease(t / 0.4)})`;
     c.fillRect(0, 0, v.w, v.h);
-    const tall = v.h > v.w * 1.1;
+    // The tall variant in src/index.css, max-aspect-ratio 5/4, which counts the edge in.
+    const tall = v.h * 5 >= v.w * 4;
     const unit = Math.min(v.w / 460, (v.h * (tall ? 0.4 : 0.62)) / 330);
     const floor = v.h * (tall ? 0.585 : 0.74);
     const cx = tall ? v.w / 2 : v.w * 0.31;

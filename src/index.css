@@ -4,8 +4,13 @@
 
 /* A phone held sideways: wide, but with hardly any height. */
 @custom-variant short (@media (max-height: 480px));
-/* The same rule the canvas uses to stand the podium in the middle instead of on the left. */
-@custom-variant tall (@media (max-aspect-ratio: 10/11));
+/* The same rule the canvas uses to stand the podium in the middle instead of on the left. A window
+   any squarer than 5:4 leaves too thin a column beside the podium for the winner's name. */
+@custom-variant tall (@media (max-aspect-ratio: 5/4));
+/* Hardly any room for the podium's words: held sideways, or upright with the browser's bars taking a share. */
+@custom-variant low {
+  @media (max-height: 480px), (max-aspect-ratio: 5/4) and (max-height: 800px) { @slot; }
+}
 
 @theme {
   --color-ink: #1b1431;

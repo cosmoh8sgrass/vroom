@@ -12,6 +12,8 @@ const KEYTERMS = [
 
 /** Swap the pass this long before it runs out, so no phrase ever waits for a new one. */
 const RENEW_MS = 20_000;
+/** A phrase usually comes back as words in under a second. This long, and it is not coming. */
+const ANSWER_MS = 8000;
 
 export type Pass = { status: "ok"; token: string; lastsMs: number } | { status: "busy" | "spent" | "off" };
 
@@ -77,20 +79,32 @@ export class Transcriber {
   }
 
   async transcribe(pcm: Int16Array, signal: AbortSignal): Promise<string> {
-    for (let attempt = 0; ; attempt++) {
-      const token = await this.ready();
-      const form = new FormData();
-      const config = { keyterms_prompt: KEYTERMS, language_codes: ["en"], prompt: "Live commentary of a silly cartoon race." };
-      form.append("config", new Blob([JSON.stringify(config)], { type: "application/json" }));
-      form.append("audio", wav(pcm), "phrase.wav");
-      const response = await fetch(URL, { method: "POST", headers: { Authorization: token, "X-AAI-Model": "universal-3-6-pro" }, body: form, signal });
-      if (response.ok) return ((await response.json()) as { text?: string }).text?.trim() ?? "";
-      // This laptop may have slept, and the stopwatch with it.
-      if (response.status === 401 && attempt === 0) {
-        this.pass = null;
-        continue;
+    // A request lost on a bad connection never answers, and would leave the talking sign on for good.
+    const stop = new AbortController();
+    const gone = new Promise<never>((_, fail) => stop.signal.addEventListener("abort", () => fail(stop.signal.reason as Error)));
+    const late = setTimeout(() => stop.abort(new DOMException("No words back from AssemblyAI in time", "TimeoutError")), ANSWER_MS);
+    const cancel = () => stop.abort(signal.reason);
+    signal.addEventListener("abort", cancel);
+    if (signal.aborted) cancel();
+    try {
+      for (let attempt = 0; ; attempt++) {
+        const token = await Promise.race([this.ready(), gone]);
+        const form = new FormData();
+        const config = { keyterms_prompt: KEYTERMS, language_codes: ["en"], prompt: "Live commentary of a silly cartoon race." };
+        form.append("config", new Blob([JSON.stringify(config)], { type: "application/json" }));
+        form.append("audio", wav(pcm), "phrase.wav");
+        const response = await fetch(URL, { method: "POST", headers: { Authorization: token, "X-AAI-Model": "universal-3-6-pro" }, body: form, signal: stop.signal });
+        if (response.ok) return ((await response.json()) as { text?: string }).text?.trim() ?? "";
+        // This laptop may have slept, and the stopwatch with it.
+        if (response.status === 401 && attempt === 0) {
+          this.pass = null;
+          continue;
+        }
+        throw new Error(`AssemblyAI said ${response.status}`);
       }
-      throw new Error(`AssemblyAI said ${response.status}`);
+    } finally {
+      clearTimeout(late);
+      signal.removeEventListener("abort", cancel);
     }
   }
 }

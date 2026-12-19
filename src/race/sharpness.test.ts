@@ -19,3 +19,12 @@ it("gives up pixels only when that makes the frames come faster", () => {
   // Too much to draw at 2x, fine below it.
   expect(run((ratio) => (ratio > 1.5 ? 1 / 30 : 1 / 60))).toBeLessThan(2);
 });
+
+it("keeps its pixels after a tab switch hands it one very long frame", () => {
+  const sharpness = new Sharpness();
+  let ratio = 2;
+  // Five smooth seconds, the second away in another tab, then a few slow frames while the page catches up.
+  const frames = [...Array<number>(300).fill(1 / 60), 1, 0.2, ...Array<number>(8).fill(0.04), ...Array<number>(900).fill(1 / 60)];
+  for (const dt of frames) if (sharpness.frame(dt, ratio)) ratio = sharpness.ceiling;
+  expect(ratio).toBe(2);
+});

@@ -62,6 +62,8 @@ const PODIUM_LATEST_MS = 5500;
 const ECHO_MS = 8000;
 const CLOCK_SLACK_TICKS = TICKS_PER_SECOND / 4;
 const house = new Map<string, string>(HOUSE_LINES.map((l) => [l.key, l.text]));
+/** Calls made in this tab. A trip to the museum and back makes a new show, and your winning call is still yours. */
+const mine = new Set<string>();
 
 /** Runs one race on one canvas: live, or again as a replay. */
 export class Show {
@@ -70,7 +72,6 @@ export class Show {
   private listeners = new Set<() => void>();
   private race: RaceView | null = null;
   private pending: Pending[] = [];
-  private mine = new Set<string>();
   /** Server id of a call to the id it had while it was only a guess here. */
   private guessed = new Map<string, string>();
   private timeline: TimedCall[] = [];
@@ -181,7 +182,7 @@ export class Show {
   addLocal(call: Omit<CallView, "id" | "casterName">): string {
     const id = `local-${crypto.randomUUID()}`;
     this.pending.push({ ...call, id, casterName: "You", serverId: null, addedAt: Date.now() });
-    this.mine.add(id);
+    mine.add(id);
     this.stage.ownCall(call.atMs);
     this.refresh();
     return id;
@@ -189,7 +190,7 @@ export class Show {
 
   settle(localId: string, serverId: string | null): void {
     if (serverId) {
-      this.mine.add(serverId);
+      mine.add(serverId);
       this.guessed.set(serverId, localId);
       const local = this.pending.find((p) => p.id === localId);
       if (local) local.serverId = serverId;
@@ -211,7 +212,7 @@ export class Show {
   }
 
   isMine(id: string): boolean {
-    return this.mine.has(id);
+    return mine.has(id);
   }
 
   private loop = (at: number): void => {
@@ -227,10 +228,11 @@ export class Show {
       this.begin();
       this.stage.setPictures(race.pictures);
     }
-    this.stage.frame(ms, dt);
+    // The race's clock jobs go first, so a drawing error can't stop the podium from moving on.
     this.countdown(ms);
     this.caption(ms);
     this.podium(ms);
+    this.stage.frame(ms, dt);
     const tick = this.stage.state.tick / TICKS_PER_SECOND;
     sound.setMusic(ms > -3000 && this.podiumAt === null, Math.min(1, Math.max(0, (tick - 12) / 24)));
   };
@@ -264,7 +266,7 @@ export class Show {
     if (this.snapshot.caption?.key === key) return;
     sound.hush();
     this.update({
-      caption: { key, text: call.text, by: call.casterName, mine: this.mine.has(call.id), events: call.events, improvised: call.improvised, heardMs: call.heardMs },
+      caption: { key, text: call.text, by: call.casterName, mine: mine.has(call.id), events: call.events, improvised: call.improvised, heardMs: call.heardMs },
     });
   }
 
