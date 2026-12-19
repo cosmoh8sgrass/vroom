@@ -13,7 +13,7 @@
 - **Auth:** none
 - **AI models:** AssemblyAI universal-3-6-pro (speech to text), AssemblyAI text to speech with the aai-brayden voice, FLUX Schnell through Treg (pictures)
 - **Started:** 2026-12-18T17:00:44Z
-- **Last updated:** 2026-12-19T15:39:51Z
+- **Last updated:** 2026-12-19T18:38:44Z
 
 ## Partner evidence
 
@@ -81,3 +81,16 @@ recap tells the story of what people called (`shared/recap.ts`). The first
 spoken call is as quick as the rest, and the browser remembers which calls were
 yours after a reload (`src/voice/transcribe.ts`, `src/race/show.ts`). "My money's
 on Kevin" and "I bet Kevin takes it" count as bets (`shared/parser.ts`).
+
+### 2026-12-19 - 64df700
+An improvement round after a third review. Bets can be said in everyday words
+("Calling it, Kevin", "I pick Crab", "I'm going with Grandma"), the desk offers
+one from 15 s in, once a race, and a lost bet says where your runner came
+(`shared/parser.ts`, `src/ui/moments.ts`). A pause in the middle of a spoken
+call makes one call, counted from when the speaker goes quiet
+(`src/voice/join.ts`). The recap and the winner's line play over an open mic
+without turning into calls (`src/race/show.ts`, `src/audio/sound.ts`). Every
+screen leaves the podium at the same moment, and somebody sharing the replay
+holds it for everyone (`convex/rooms.ts`). A splash shows what the game is
+while it loads (`index.html`), and the museum marks the things you named first
+(`convex/things.ts`). Redeployed and checked live on two screens.
