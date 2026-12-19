@@ -4,6 +4,7 @@ import { TICKS_PER_SECOND, type TimedCall } from "../../shared/sim";
 import { sfxForEffect, type SfxName } from "../audio/sfx";
 import { sound } from "../audio/sound";
 import { echoes } from "../lib/echo";
+import { recall, remember } from "../lib/storage";
 import { CAPTION_S } from "./camera";
 import { Stage } from "./stage";
 import type { PictureView } from "./stickers";
@@ -63,8 +64,24 @@ const PODIUM_LATEST_MS = 5500;
 const ECHO_MS = 8000;
 const CLOCK_SLACK_TICKS = TICKS_PER_SECOND / 4;
 const house = new Map<string, string>(HOUSE_LINES.map((l) => [l.key, l.text]));
-/** Calls made in this tab. A trip to the museum and back makes a new show, and your winning call is still yours. */
-const mine = new Set<string>();
+const MINE_KEY = "called-it:mine";
+const MINE_KEPT = 200;
+/**
+ * Calls made in this browser. A trip to the museum and back makes a new show, and a reload a new page, and
+ * your winning call is still yours: the app never tells you your caster name, so it would read as a stranger's.
+ */
+const mine = new Set<string>(((): string[] => {
+  try {
+    const kept: unknown = JSON.parse(recall(MINE_KEY) ?? "[]");
+    return Array.isArray(kept) ? kept.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+})());
+function keepMine(id: string): void {
+  mine.add(id);
+  if (!id.startsWith("local-")) remember(MINE_KEY, JSON.stringify([...mine].filter((m) => !m.startsWith("local-")).slice(-MINE_KEPT)));
+}
 
 /** Runs one race on one canvas: live, or again as a replay. */
 export class Show {
@@ -183,7 +200,7 @@ export class Show {
   addLocal(call: Omit<CallView, "id" | "casterName">): string {
     const id = `local-${crypto.randomUUID()}`;
     this.pending.push({ ...call, id, casterName: "You", serverId: null, addedAt: Date.now() });
-    mine.add(id);
+    keepMine(id);
     this.stage.ownCall(call.atMs);
     this.refresh();
     return id;
@@ -191,7 +208,7 @@ export class Show {
 
   settle(localId: string, serverId: string | null): void {
     if (serverId) {
-      mine.add(serverId);
+      keepMine(serverId);
       this.guessed.set(serverId, localId);
       const local = this.pending.find((p) => p.id === localId);
       if (local) local.serverId = serverId;

@@ -171,7 +171,7 @@ test("pictures can be drawn again, and the old one stays up until a new one is i
   const files = async () => await t.run(async (ctx) => (await ctx.db.system.query("_storage").take(10)).length);
   const first = (await thing(t, "piano"))!.imageId;
   vi.advanceTimersByTime(MINUTE_MS);
-  expect(await t.mutation(internal.things.redraw, {})).toEqual({ started: 2, more: false, cursor: null });
+  expect(await t.mutation(internal.things.redraw, {})).toEqual({ started: 2, doneInMs: 1400, more: false, cursor: null });
   expect(await thing(t, "piano")).toMatchObject({ status: "ready", imageId: first });
   await settle(t);
   const second = (await thing(t, "piano"))!.imageId;
@@ -180,7 +180,7 @@ test("pictures can be drawn again, and the old one stays up until a new one is i
 
   tregIsDown();
   vi.spyOn(console, "error").mockImplementation(() => {});
-  expect(await t.mutation(internal.things.redraw, { words: ["piano", "shark"] })).toEqual({ started: 1, more: false, cursor: null });
+  expect(await t.mutation(internal.things.redraw, { words: ["piano", "shark"] })).toEqual({ started: 1, doneInMs: 700, more: false, cursor: null });
   await settle(t);
   expect(await thing(t, "piano")).toMatchObject({ status: "ready", imageId: second });
   expect(await files()).toBe(2);
@@ -195,10 +195,10 @@ test("drawing every picture again goes a few hundred at a time, as one mutation 
   });
   const scheduled = async () => await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").take(2000)).length);
   const first = await t.mutation(internal.things.redraw, {});
-  expect(first).toMatchObject({ started: 500, more: true });
+  expect(first).toMatchObject({ started: 500, doneInMs: 350_000, more: true });
   const second = await t.mutation(internal.things.redraw, { cursor: first.cursor! });
-  expect(second).toMatchObject({ started: 500, more: true });
-  expect(await t.mutation(internal.things.redraw, { cursor: second.cursor! })).toEqual({ started: 100, more: false, cursor: null });
+  expect(second).toMatchObject({ started: 500, doneInMs: 350_000, more: true });
+  expect(await t.mutation(internal.things.redraw, { cursor: second.cursor! })).toEqual({ started: 100, doneInMs: 70_000, more: false, cursor: null });
   expect(await scheduled()).toBe(1100);
   await expect(t.mutation(internal.things.redraw, { words })).rejects.toThrow("At most 500");
 });

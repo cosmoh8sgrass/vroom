@@ -5,7 +5,7 @@ import { parseCall } from "../../shared/parser";
 import type { CallView, Caption } from "../race/show";
 import { calledIt, clip, firstEver, namedNobody, prediction } from "./moments";
 
-const call = (id: string, atMs: number, events: GameEvent[]): CallView => ({ id, casterName: `Caster ${id}`, text: "", source: "typed", atMs, events, improvised: false, heardMs: null });
+const call = (id: string, atMs: number, events: GameEvent[], text = "Kevin will win"): CallView => ({ id, casterName: `Caster ${id}`, text, source: "typed", atMs, events, improvised: false, heardMs: null });
 const caption = (events: GameEvent[], by: string | null = "Velvet Otter"): Caption => ({ key: "k", text: "", by, mine: false, events, improvised: false, heardMs: null });
 
 describe("calledIt", () => {
@@ -18,6 +18,14 @@ describe("calledIt", () => {
     expect(calledIt([call("a", 4000, [{ effect: "lead", who: 0 }])], KEVIN, 30_000)).toBeNull();
     expect(calledIt([call("a", 31_000, [{ effect: "lead", who: KEVIN }])], KEVIN, 30_000)).toBeNull();
     expect(calledIt([call("a", 4000, [{ effect: "boost", who: KEVIN }])], KEVIN, 30_000)).toBeNull();
+  });
+  it("counts a prediction, not making it happen", () => {
+    const lead: GameEvent[] = [{ effect: "lead", who: KEVIN }];
+    expect(calledIt([call("a", 4000, lead, "Kevin overtakes everyone")], KEVIN, 30_000)).toBeNull();
+    expect(calledIt([call("a", 4000, lead, "Kevin takes the lead")], KEVIN, 30_000)).toBeNull();
+    for (const text of ["Kevin is going to win this", "My money's on Kevin", "Kevin wins it", "I bet Kevin takes it", "Kevin for the win"]) {
+      expect(calledIt([call("a", 4000, lead, text)], KEVIN, 30_000)?.id).toBe("a");
+    }
   });
 });
 
@@ -65,7 +73,7 @@ describe("namedNobody", () => {
 describe("prediction", () => {
   it("is heard as backing that runner, which is what the podium stamp looks for", () => {
     for (const { id } of RACERS) {
-      const said = { ...call("p", 4000, []), events: parseCall(prediction(id), { lastRacer: null }).events };
+      const said = { ...call("p", 4000, [], prediction(id)), events: parseCall(prediction(id), { lastRacer: null }).events };
       expect(calledIt([said], id, 30_000)?.id).toBe("p");
     }
   });

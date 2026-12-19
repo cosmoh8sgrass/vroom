@@ -100,6 +100,18 @@ describe("show", () => {
     for (let i = 1; i < faces.length; i++) expect(faces[i] - faces[i - 1]).toBeGreaterThanOrEqual(42);
   });
 
+  it("still knows which calls were yours after the page is reloaded", async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) });
+    const text = "Toast falls asleep";
+    const local = open(1440, 900).show.addLocal({ text, source: "typed", atMs: 0, events: parseCall(text).events, improvised: false, heardMs: null });
+    open(1440, 900).show.settle(local, "call-after-reload");
+    vi.resetModules();
+    const { Show: Reloaded } = await import("./show");
+    const canvas = { clientWidth: 1440, clientHeight: 900, width: 0, height: 0, getContext: () => nothing } as unknown as HTMLCanvasElement;
+    expect(new Reloaded(canvas, () => 0).isMine("call-after-reload")).toBe(true);
+  });
+
   it("still knows which calls were yours after a visit to the museum", () => {
     const before = open(1440, 900).show;
     const text = "Kevin takes the lead";

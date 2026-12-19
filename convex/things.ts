@@ -185,7 +185,8 @@ const REDRAWS_PER_RUN = 500;
 /**
  * Draw finished pictures again after the prompt changes: the given words, or every one, at about
  * $0.003 each. Run once per deployment: npx convex run things:redraw
- * While it answers more: true, run it again with the cursor it gave: npx convex run things:redraw '{"cursor":"..."}'
+ * While it answers more: true, wait doneInMs, so Treg isn't asked for two at once, then run it again with the
+ * cursor it gave: npx convex run things:redraw '{"cursor":"..."}'
  */
 export const redraw = internalMutation({
   args: { words: v.optional(v.array(v.string())), cursor: v.optional(v.string()) },
@@ -203,7 +204,7 @@ export const redraw = internalMutation({
       await ctx.scheduler.runAfter(started * APART_MS, internal.things.draw, { word: row.word, askedAt });
       started++;
     }
-    return { started, more: !isDone, cursor: isDone ? null : continueCursor };
+    return { started, doneInMs: started * APART_MS, more: !isDone, cursor: isDone ? null : continueCursor };
   },
 });
 

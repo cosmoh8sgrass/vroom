@@ -49,6 +49,9 @@ export class Stage {
   private dpr = 1;
   /** Until the page measures its own: room for one big button, which is all the replay has down there. */
   private desk = 90;
+  /** The height the page last measured. The lanes glide to it, or every hint on a short screen jolts the track. */
+  private deskGoal = 90;
+  private deskMeasured = false;
   private sharpness = new Sharpness();
   /** Tick of a call made on this screen, until it lands. */
   private ownTick = -1;
@@ -82,13 +85,24 @@ export class Stage {
 
   /** Pixels at the bottom the page covers with its controls, measured there, so the near lane stays above them. */
   setDesk(px: number): void {
-    if (px === this.desk) return;
+    this.deskGoal = px;
+    if (this.deskMeasured) return;
+    // The first measurement is where the page starts, so there is nothing to glide from.
+    this.deskMeasured = true;
     this.desk = px;
     // Only the lanes move. New canvas pixels would blank the picture until the next frame.
     this.place();
   }
 
-  private place(): void {
+  private glideDesk(dt: number): void {
+    if (this.desk === this.deskGoal) return;
+    const step = (this.deskGoal - this.desk) * (1 - Math.exp(-Math.min(dt, 0.1) * 16));
+    const settled = Math.abs(this.deskGoal - this.desk) < 0.5;
+    this.desk = settled ? this.deskGoal : this.desk + step;
+    this.place(settled);
+  }
+
+  private place(settled = true): void {
     const v = this.view;
     const tall = v.h > v.w * 1.1;
     const lanes = 6 * 22;
@@ -98,7 +112,8 @@ export class Stage {
     const top = Math.max(v.h * 0.1, Math.min(v.h * (tall ? 0.36 : 0.41), below - lanes));
     const bottom = Math.max(below, top + lanes);
     Object.assign(v, { top, bottom, slant: tall ? 0.5 : 0.72 });
-    this.scenery.resize(top * (tall ? 0.115 : 0.135), this.dpr);
+    // Repainting the crowd every frame of a glide costs more than a moment of slightly wrong-sized stands.
+    if (settled) this.scenery.resize(top * (tall ? 0.115 : 0.135), this.dpr);
   }
 
   start(seed: number, calls: TimedCall[]): void {
@@ -155,6 +170,7 @@ export class Stage {
 
   frame(raceMs: number, dt: number): void {
     if (this.sharpness.frame(dt, this.dpr)) this.resize(this.view.w, this.view.h);
+    this.glideDesk(dt);
     const { c, view: v } = this;
     v.t += dt;
     const exact = Math.max(0, (raceMs * TICKS_PER_SECOND) / 1000);

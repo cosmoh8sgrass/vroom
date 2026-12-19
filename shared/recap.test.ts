@@ -24,3 +24,13 @@ test("when two runners had it as bad, the one it happened to last comes first", 
   expect([0, 5]).not.toContain(state.finishers[0]);
   expect(sentences(recap(state, seed))[1]).toBe("Kevin exploded and Moose took a nap.");
 });
+
+test("a winner who was on the receiving end isn't called untouched", () => {
+  for (const seed of [2, 17]) {
+    const state = new RaceSim(seed, allCalls(seed, [call("kick", 6000, "Grandma kicks Kevin")])).runToFinish();
+    if (state.finishers[0] !== 5) continue;
+    const text = recap(state, seed);
+    expect(text).not.toMatch(/laid a finger/);
+    expect(text).toMatch(/Kevin/);
+  }
+});

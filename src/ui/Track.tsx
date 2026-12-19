@@ -305,7 +305,7 @@ export function Track({ code }: { code: string }) {
         <Logo className="shrink-0 max-[359px]:shrink" />
         <div className="flex items-center gap-2.5 sm:gap-3.5">
           {view && <Watching code={code} />}
-          {/* The progress strip stops 340 px short of the right edge (Stage.drawStrip), so the words only show where
+          {/* The progress strip stops 340 px short of the right edge, or 280 px on screens 480 px tall or less (Stage.drawStrip), so the words only show where
               they fit, and a narrow phone has no room for both. The podium has its own replay button. */}
           {lastCalled && !over && (
             <NewTab

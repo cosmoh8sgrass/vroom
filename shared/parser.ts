@@ -63,6 +63,11 @@ const SQUASHED = new Map([...THINGS.keys()].map((name): [string, string] => [nam
 // Figures of speech, put plainly before anything looks for racers or things in
 // them: nobody wants to see a tire when Kevin gets a flat one.
 const PLAINLY: [RegExp, string][] = [
+  // Backing a runner, which is what earns CALLED IT! on the podium. Money here is a bet, not a coin.
+  [/\b(?:all )?(?:my|the smart|the) money(?:'s| is)? (?:on|goes on) (?:the )?(\w+)/g, "$1 wins"],
+  [/\bi bet (?:you )?(?:the )?(\w+) (?:takes?|wins?|gets?) (?:it|this|the race|this one)\b/g, "$1 wins"],
+  [/\b(?:i'm|im|i am) (?:backing|betting on|rooting for) (?:the )?(\w+)/g, "$1 wins"],
+  [/\bmy (?:pick|bet|money) is (?:on )?(?:the )?(\w+)/g, "$1 wins"],
   [/\bu+h+ o+h+\b/g, "no"],
   [/\b(?:u+m+|u+h+|e+r+m*|h+m+|a+h+|oo*h+|wow|haha\w*|lol|you know|i mean|ladies and gentlemen|boys and girls|out of (?:nowhere|the blue)|i (?:can't|cannot|cant) believe(?: it)?)\b/g, " "],
   [/\b(?:really|very|absolutely|totally|completely|suddenly|just|literally|actually|basically|kind of|sort of|kinda|sorta|quite|extremely|incredibly|immediately|finally|definitely|somehow|unexpectedly|randomly|accidentally|secretly|now|again|instantly|please)\b/g, " "],
@@ -387,7 +392,7 @@ const VERB_LOOKALIKE = new Set("swing,slide,drill,hammer,paint,honey,jam,ram,duc
 const SCENERY = new Set(["confetti", "fireworks"]);
 
 /** A word like "ducks" or "saw" straight after a racer, or giving an order, is what somebody does. */
-function isVerbHere(words: { raw: string; w: string }[], i: number): boolean {
+function isVerbHere(words: { raw: string; w: string }[], i: number, listing = false): boolean {
   const { raw } = words[i];
   if (raw === "does") return true;
   if (!VERB_LOOKALIKE.has(raw) && (!raw.endsWith("s") || raw.endsWith("ss"))) return false;
@@ -396,7 +401,9 @@ function isVerbHere(words: { raw: string; w: string }[], i: number): boolean {
   const giving = words[i - 2]?.w === "the" ? words[i - 3] : words[i - 2];
   if (giving && /^(?:giv(?:e|es|ing)|gave|hands?|brings?|brought|buys?|bought|feeds?|fed|serves?|offers?|sends?|sent|pass(?:es)?)$/.test(giving.w)) return false;
   // "...and swings it round her head": where a verb would go, a word followed by "it" or "round" is something somebody does.
-  if (/^(?:it|them|him|her|round|around|about)$/.test(words[i + 1]?.raw ?? "") && (!before || /^(?:and|or|but|so|just|also|now)$/.test(before.raw))) return true;
+  // But right after a thing, "and cats around the track" is the next thing on a list.
+  const next = words[i + 1]?.raw ?? "";
+  if ((/^(?:it|them|him|her)$/.test(next) || (!listing && /^(?:round|around|about)$/.test(next))) && (!before || /^(?:and|or|but|so|just|also|now)$/.test(before.raw))) return true;
   if (before) {
     // "Kevin ducks", but "Kevin's ducks" and "kevins ducks" are his.
     if (racerCalled(before.w) !== undefined) return !/s$/.test(before.raw);
@@ -434,7 +441,7 @@ function mark(text: string, joiner: string, memory: Memory): Clause {
     for (let n = Math.min(LONGEST_THING, words.length - i); n >= 1; n--) {
       const run = words.slice(i, i + n);
       if (run.some((r) => taken(r.start, r.end))) continue;
-      if (n === 1 && (racer !== undefined || isVerbHere(words, i) || SCENERY.has(word.w))) continue;
+      if (n === 1 && (racer !== undefined || isVerbHere(words, i, memory.newestIsThing) || SCENERY.has(word.w))) continue;
       const thing = lookupThing(run.map((r) => r.w));
       // You land on a thing, but you fall down a hole.
       if (!thing || (thing === "black hole" && /\b(?:into|in|down|through) (?:\w+ )?$/.test(text.slice(0, word.start)))) continue;

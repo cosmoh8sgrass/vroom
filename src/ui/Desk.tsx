@@ -47,6 +47,8 @@ let midSentence = false;
 export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSend, firstTime }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
+  /** The words of a call that was turned down, until they are edited. */
+  const turnedDown = useRef<string | null>(null);
   // The reason shows in small words above. A shake says where to look.
   const refused = () => {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -61,7 +63,8 @@ export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSen
   const live = micState === "live";
   const [title, more] = SAYS[micState];
   // Held sideways there is only room for words that matter right now.
-  const urgent = hint !== null || (micState !== "off" && !live);
+  // A first visit gets the explanation too, or a phone held sideways shows only a button and a box.
+  const urgent = hint !== null || (micState !== "off" && !live) || firstTime;
   // The name of the game, and the one idea that pays off only at the end, so it is always among them.
   const [first, ...rest] = [0, 1, 2].map((i) => IDEAS[(start + i) % IDEAS.length]);
   const ideas = [first, prediction(start % RACERS.length), ...rest];
@@ -86,6 +89,7 @@ export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSen
             else {
               refused();
               // Kept to fix or send again, but the next thing typed replaces it instead of gluing on.
+              turnedDown.current = text;
               input.current?.select();
             }
           }}
@@ -93,7 +97,9 @@ export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSen
           <input
             ref={input}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => { turnedDown.current = null; setText(e.target.value); }}
+            // Clicking or tapping back into the box would drop the selection and glue new words onto the old ones.
+            onPointerUp={(e) => { if (turnedDown.current !== null && turnedDown.current === text) { e.preventDefault(); input.current?.select(); } }}
             maxLength={MAX_TYPED}
             aria-label="Type what happens in the race"
             placeholder={`…or type it: ${example}`}

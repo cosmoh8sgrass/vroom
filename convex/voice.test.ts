@@ -78,7 +78,7 @@ test("a race people called is summed up out loud, once", async () => {
 test("one address can't use up the whole site's spoken recaps", async () => {
   const t = setup();
   assemblyWorks();
-  const races = [];
+  const races: Awaited<ReturnType<typeof openRoom>>["race"][] = [];
   for (let i = 0; i < 62; i++) races.push((await openRoom(t, `made-up-browser-${i}`)).race);
   goTo(races[0], 5000);
   for (const [i, race] of races.entries()) await say(t, race, "Moose falls asleep", { casterId: `made-up-browser-${i}`, source: "typed" });
@@ -95,7 +95,7 @@ test("one address can't use up the whole site's spoken recaps", async () => {
 test("races finished while the whole site is out of recaps don't use up the household's day", async () => {
   const t = setup();
   assemblyWorks();
-  const races = [];
+  const races: Awaited<ReturnType<typeof openRoom>>["race"][] = [];
   for (let i = 0; i < 61; i++) races.push((await openRoom(t, `made-up-browser-${i}`)).race);
   goTo(races[0], 5000);
   for (const [i, race] of races.entries()) await say(t, race, "Moose falls asleep", { casterId: `made-up-browser-${i}`, source: "typed" });

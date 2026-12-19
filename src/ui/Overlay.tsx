@@ -22,7 +22,8 @@ export function CaptionBand({ caption, talking, pictures = [] }: { caption: Capt
   const fresh = firstEver(caption, pictures, known);
   return (
     <div className="pointer-events-none absolute inset-x-3 top-[112px] z-10 flex flex-col items-center gap-3 text-center sm:top-[72px] short:top-[52px]!" aria-live="polite">
-      {talking ? (
+      {/* Your own call stays up while you carry on talking: its time from mouth to track is the proof the app is quick. */}
+      {talking && !caption?.mine ? (
         <div className="sticker flex h-14 items-center gap-1.5 rounded-2xl bg-tomato px-6" style={{ animation: "pop-in 160ms var(--ease-pop)" }}>
           <span className="sr-only">Listening</span>
           {[0, 1, 2, 3, 4, 5, 6].map((i) => (
@@ -106,7 +107,7 @@ export function Result({ snapshot, recap, caller, children }: { snapshot: Snapsh
             <h2 className="font-display text-[clamp(34px,5.4vw,78px)] leading-[0.95] text-balance text-sun uppercase short:text-[clamp(28px,4.4vw,40px)] tall:text-[clamp(28px,8vw,58px)] tall:low:text-[clamp(20px,6vw,58px)]">
               {winner.name}<br className="tall:hidden" /> <span className="text-milk">wins it!</span>
             </h2>
-            {recap && <p className="max-w-[44ch] text-[clamp(15px,1.5vw,21px)] leading-snug text-cream short:text-sm tall:text-[clamp(14px,2.2vw,19px)] low:line-clamp-2">{recap}</p>}
+            {recap && <p className="max-w-[44ch] text-[clamp(15px,1.5vw,21px)] leading-snug text-cream short:text-sm tall:text-[clamp(14px,2.2vw,19px)] low:line-clamp-3 low:text-[13px]">{recap}</p>}
           </div>
           <div className="flex flex-wrap items-center gap-3 md:gap-4 short:gap-2.5! tall:justify-center low:gap-2.5!">{children}</div>
         </div>

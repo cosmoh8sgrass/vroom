@@ -23,9 +23,12 @@ export function namedNobody(text: string, source: "voice" | "typed" | "tap"): { 
 /** Said before it happens, this gets CALLED IT! stamped on the podium. */
 export const prediction = (racer: number) => `${RACERS[racer].name} is going to win this`;
 
+/** Words that back a runner to win. "Kevin overtakes everyone" also puts Kevin in front, but that made it happen. */
+const PREDICTS = /\b(?:win|wins|winning|winner|won|money|bet|backing|my pick)\b/i;
+
 /** The first call that said the winner would win, made before the winner crossed the line. */
 export function calledIt(calls: readonly CallView[], winner: number, finishedMs: number): CallView | null {
-  const said = calls.filter((c) => c.atMs < finishedMs && c.events.some((e) => e.effect === "lead" && e.who === winner));
+  const said = calls.filter((c) => c.atMs < finishedMs && PREDICTS.test(c.text) && c.events.some((e) => e.effect === "lead" && e.who === winner));
   return said.sort((a, b) => a.atMs - b.atMs)[0] ?? null;
 }
 

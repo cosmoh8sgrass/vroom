@@ -113,6 +113,11 @@ export function recap(state: RaceState, seed: number): string {
   const weather = called.filter((m) => WORLD_PAST[m.type as EffectId]).at(-1);
   const rest = others(hit, mine.length === 2 ? 1 : 2) || (weather ? WORLD_PAST[weather.type as EffectId]! : "");
   // The podium already says who won, so an untouched winner gets a line of its own.
-  const opening = mine.length === 0 ? `Not one of you laid a finger on ${won.name}.` : `${won.name} ${and(mine)}, and ${won.setback ? "still " : ""}won!`;
+  // A kick or a chase aimed at the winner is told from the other runner's side, so it isn't in the winner's own lines.
+  const targeted = called.some((m) => m.other === winner);
+  const opening =
+    mine.length > 0 ? `${won.name} ${and(mine)}, and ${won.setback ? "still " : ""}won!`
+    : targeted ? `${won.name} took all that and won anyway!`
+    : `Not one of you laid a finger on ${won.name}.`;
   return [opening, rest && `${rest}.`, pick(hit.length > 0 || mine.length > 0 ? QUIPS : CALM)].filter(Boolean).join(" ");
 }
