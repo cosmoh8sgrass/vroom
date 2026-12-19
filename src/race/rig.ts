@@ -34,6 +34,8 @@ export class Pen {
   edge = CREAM;
   /** Paint everything one colour, for lightning flashes and silhouettes. */
   flat: string | null = null;
+  /** Worn instead of the runner's own number: their place, on the podium, so the steps and bibs agree. */
+  number: number | null = null;
   outline = 3.6;
   border = 4.2;
 
@@ -345,7 +347,7 @@ export function bib(p: Pen, x: number, y: number, angle: number, n: number, size
       c.font = '15px "Dela Gothic One"';
       c.textAlign = "center";
       c.textBaseline = "middle";
-      c.fillText(String(n), 0, 1);
+      c.fillText(String(p.number ?? n), 0, 1);
     });
   }, size);
 }

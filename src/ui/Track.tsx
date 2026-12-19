@@ -13,7 +13,7 @@ import { Mic, type Heard, type MicState } from "../voice/mic";
 import { transcriber } from "../voice/transcribe";
 import { Button, EyeIcon, FriendIcon, Link, Logo, MicIcon, NewTab, ReplayIcon, SoundButton } from "./bits";
 import { Desk } from "./Desk";
-import { podiumCaller } from "./moments";
+import { namedNobody, podiumCaller, SPOKEN_GRACE_MS } from "./moments";
 import { CaptionBand, Countdown, Result } from "./Overlay";
 import { qr } from "./qr";
 import { keepReplay, keptReplay, visitTrack } from "./trail";
@@ -69,12 +69,17 @@ export function Track({ code }: { code: string }) {
     return () => { made.destroy(); setShow(null); };
   }, []);
   const snapshot = useSyncExternalStore(show?.subscribe ?? never, show?.getSnapshot ?? empty);
-  // The near lane stays above the desk, however many lines its words take this time.
+  // The near lane stays above the desk, however many lines its words take this time. On a low screen the
+  // words float above the desk instead of making it taller, so the lane has to clear them too.
   const deskBox = useCallback((box: HTMLDivElement | null) => {
     const desk = box?.firstElementChild;
     if (!show || !desk) return;
-    const watch = new ResizeObserver(() => show.stage.setDesk(Math.ceil(desk.getBoundingClientRect().height)));
-    watch.observe(desk);
+    const parts = [desk, ...desk.querySelectorAll("[data-floats]")];
+    const watch = new ResizeObserver(() => {
+      const top = Math.min(...parts.filter((p) => p.getClientRects().length > 0).map((p) => p.getBoundingClientRect().top));
+      show.stage.setDesk(Math.ceil(desk.getBoundingClientRect().bottom - top));
+    });
+    for (const part of parts) watch.observe(part);
     return () => watch.disconnect();
   }, [show]);
 
@@ -85,6 +90,9 @@ export function Track({ code }: { code: string }) {
     clearTimeout(hintTimer.current);
     hintTimer.current = window.setTimeout(() => setHint(null), 4200);
   }, []);
+  /** A spoken phrase that named nobody, held back to see if the real call comes next. */
+  const doubt = useRef<{ timer: number; hint: string } | null>(null);
+  const lastTaken = useRef(0);
 
   const clockSet = useClockSet();
   useEffect(() => { if (show && view && clockSet) show.load(view); }, [show, view, clockSet]);
@@ -100,11 +108,15 @@ export function Track({ code }: { code: string }) {
   const heldUntil = held && held.raceId === raceId ? held.until : 0;
   /** Seconds into the podium when this screen starts the next race. */
   const nextAt = Math.max(PODIUM_SECONDS, heldUntil);
-  const hold = () => {
-    if (raceId) setHeld({ raceId, until: Math.max(heldUntil, snapshot.podiumFor + HOLD_SECONDS) });
-  };
   const latest = useRef({ show, view, snapshot, nextAt });
   useEffect(() => { latest.current = { show, view, snapshot, nextAt }; });
+  // Read when it is called, as a voice being saved calls it again once the save is done.
+  const hold = useCallback(() => {
+    const { view, snapshot } = latest.current;
+    if (!view || snapshot.phase !== "podium") return;
+    const until = snapshot.podiumFor + HOLD_SECONDS;
+    setHeld((was) => ({ raceId: view.id, until: was?.raceId === view.id ? Math.max(was.until, until) : until }));
+  }, []);
 
   const [veteran, setVeteran] = useState(() => recall(CALLED_KEY) !== null);
   const markCalled = useCallback(() => { remember(CALLED_KEY, "yes"); setVeteran(true); }, []);
@@ -120,8 +132,24 @@ export function Track({ code }: { code: string }) {
     const before = view.calls.at(-1)?.events.map((e) => e.who).find((w) => w !== undefined && w >= 0) ?? null;
     const { events, improvised } = parseCall(text, { lastRacer: before });
     if (events.length === 0) {
-      return no(source === "voice" ? `Heard “${text.slice(0, 60)}”. Name a runner, like “Crab falls asleep”.` : "Name a runner or a thing, like “Crab trips over a trombone”.");
+      const nobody = namedNobody(text, source);
+      if (nobody?.waitMs === 0) return no(nobody.hint);
+      // Answers can overtake each other, so the lead-in may turn up just after the call it led into.
+      if (!nobody || Date.now() - lastTaken.current < SPOKEN_GRACE_MS) return false;
+      // Somebody who keeps talking still hears about it in time, about the last thing they said.
+      if (doubt.current) doubt.current.hint = nobody.hint;
+      else {
+        const waiting = { hint: nobody.hint, timer: window.setTimeout(() => { doubt.current = null; tell(waiting.hint); }, nobody.waitMs) };
+        doubt.current = waiting;
+      }
+      return false;
     }
+    // A word about an earlier call would read as being about this one.
+    clearTimeout(doubt.current?.timer);
+    doubt.current = null;
+    clearTimeout(hintTimer.current);
+    setHint(null);
+    lastTaken.current = Date.now();
     idle.current = 0;
     lastUseful.current = Date.now();
     markCalled();
@@ -309,7 +337,7 @@ export function Track({ code }: { code: string }) {
               <ReplayIcon /><span className="low:hidden">Watch the replay</span><span className="hidden low:inline">Replay</span>
             </NewTab>
             {/* The server takes a voice only once it has settled who won. */}
-            {view.result && <AddVoice key={view.id} raceId={view.id} takes={takes} tell={tell} spoken={view.calls.filter((c) => c.source === "voice" && (show?.isMine(c.id) ?? false)).map((c) => c.atMs)} />}
+            {view.result && <AddVoice key={view.id} raceId={view.id} takes={takes} tell={tell} hold={hold} spoken={view.calls.filter((c) => c.source === "voice" && (show?.isMine(c.id) ?? false)).map((c) => c.atMs)} />}
           </>
         )}
         {micState === "live" && <Button className={`text-tomato! ${ON_PODIUM}`} onClick={toggleMic}><MicIcon className="size-5" />On air</Button>}
@@ -406,9 +434,11 @@ interface VoiceProps {
   /** When you called something out loud, in race time. */
   spoken: number[];
   tell: (text: string) => void;
+  /** Keeps the podium up, so the next race doesn't take the button away mid-save, and again so the answer can be read. */
+  hold: () => void;
 }
 
-function AddVoice({ raceId, takes, spoken, tell }: VoiceProps) {
+function AddVoice({ raceId, takes, spoken, tell, hold }: VoiceProps) {
   const share = useAction(api.replays.share);
   const [voice, setVoice] = useState<"idle" | "saving" | "saved">("idle");
   const addVoice = async () => {
@@ -416,6 +446,7 @@ function AddVoice({ raceId, takes, spoken, tell }: VoiceProps) {
     const calls = (t: Take) => spoken.filter((at) => at >= t.fromMs && at <= t.toMs + 3000).length;
     const best = takes.current.filter((t) => t.raceId === raceId).sort((a, b) => calls(b) - calls(a))[0];
     if (!best) return tell("There's no recording of you from this race.");
+    hold();
     setVoice("saving");
     try {
       const blob = await best.blob;
@@ -427,6 +458,8 @@ function AddVoice({ raceId, takes, spoken, tell }: VoiceProps) {
       console.warn("Recording not saved", error);
       setVoice("idle");
       tell("Your voice couldn't be added this time.");
+    } finally {
+      hold();
     }
   };
   if (spoken.length === 0) return null;

@@ -38,7 +38,7 @@ export function CaptionBand({ caption, talking, pictures = [] }: { caption: Capt
             <Called text={words} />
           </p>
           <p className="flex flex-wrap items-center justify-center gap-1.5 text-[13px] font-bold sm:text-sm short:hidden" style={{ animation: "pop-in 260ms 140ms both" }}>
-            <Chip tone={caption.by ? "bg-sun text-ink" : "bg-milk text-ink"}>{caption.by === null ? "House caster" : caption.mine ? "You called it" : caption.by}</Chip>
+            <Chip tone={caption.by ? "bg-sun text-ink" : "bg-milk text-ink"}>{caption.by === null ? "House commentator" : caption.mine ? "Your call" : caption.by}</Chip>
             {fresh && (
               <span key={fresh.url ?? "drawing"} className="inline-flex" style={{ animation: "pop-in 260ms both" }}>
                 {fresh.url ? (
@@ -103,7 +103,7 @@ export function Result({ snapshot, recap, caller, children }: { snapshot: Snapsh
         <div className="my-auto flex flex-col gap-4 p-2.5 md:gap-6 short:gap-3! tall:items-center tall:gap-3! tall:text-center low:gap-2! low:py-1">
           {/* Only the result is read out. The button below it counts down every second. */}
           <div className="flex flex-col gap-4 md:gap-6 short:gap-2! tall:items-center tall:gap-2! low:gap-1.5!" aria-live="polite">
-            <h2 className="font-display text-[clamp(34px,5.4vw,78px)] leading-[0.95] text-sun uppercase short:text-[clamp(28px,4.4vw,40px)] tall:text-[clamp(28px,8vw,58px)] tall:low:text-[clamp(20px,6vw,58px)]">
+            <h2 className="font-display text-[clamp(34px,5.4vw,78px)] leading-[0.95] text-balance text-sun uppercase short:text-[clamp(28px,4.4vw,40px)] tall:text-[clamp(28px,8vw,58px)] tall:low:text-[clamp(20px,6vw,58px)]">
               {winner.name}<br className="tall:hidden" /> <span className="text-milk">wins it!</span>
             </h2>
             {recap && <p className="max-w-[44ch] text-[clamp(15px,1.5vw,21px)] leading-snug text-cream short:text-sm tall:text-[clamp(14px,2.2vw,19px)] low:line-clamp-2">{recap}</p>}

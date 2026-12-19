@@ -4,6 +4,7 @@ import { RATE } from "./segmenter";
 // from our server. Nothing is sent unless the mic button is on.
 
 const URL = "https://sync.assemblyai.com/v1/transcribe";
+const MODEL = "universal-3-6-pro";
 /** Names and verbs the race understands, so "Crab" isn't heard as "grab". */
 const KEYTERMS = [
   "Moose", "Grandma", "Toast", "Pigeon", "Crab", "Kevin", "slips", "trips", "banana", "jetpack", "trampoline", "tractor", "abducted by aliens",
@@ -46,8 +47,20 @@ export class Transcriber {
   /** On this page's own stopwatch, which no wrong computer clock can upset. */
   private endsAt = 0;
   private renewing = false;
+  private warmed = false;
 
   constructor(private readonly getPass: () => Promise<Pass>) {}
+
+  /**
+   * The first phrase would also pay for finding AssemblyAI, connecting and asking its permission to send
+   * the headers: about half a second. Done while the mic comes on instead, with no sound sent.
+   */
+  private warm(): void {
+    if (this.warmed) return;
+    this.warmed = true;
+    // The permission check only looks at which headers there are, and the answer is kept for an hour.
+    void fetch(URL, { method: "OPTIONS", headers: { Authorization: "warm-up", "X-AAI-Model": MODEL } }).catch(() => undefined);
+  }
 
   private async ask(): Promise<Pass> {
     const next = await this.getPass();
@@ -57,6 +70,7 @@ export class Transcriber {
 
   /** Ask for the pass before the first word, so nobody waits for it. */
   async ready(): Promise<string> {
+    this.warm();
     const current = this.pass ? await this.pass.catch(() => null) : null;
     const left = this.endsAt - performance.now();
     if (current?.status !== "ok" || left < 0) this.pass = this.ask();
@@ -93,7 +107,7 @@ export class Transcriber {
         const config = { keyterms_prompt: KEYTERMS, language_codes: ["en"], prompt: "Live commentary of a silly cartoon race." };
         form.append("config", new Blob([JSON.stringify(config)], { type: "application/json" }));
         form.append("audio", wav(pcm), "phrase.wav");
-        const response = await fetch(URL, { method: "POST", headers: { Authorization: token, "X-AAI-Model": "universal-3-6-pro" }, body: form, signal: stop.signal });
+        const response = await fetch(URL, { method: "POST", headers: { Authorization: token, "X-AAI-Model": MODEL }, body: form, signal: stop.signal });
         if (response.ok) return ((await response.json()) as { text?: string }).text?.trim() ?? "";
         // This laptop may have slept, and the stopwatch with it.
         if (response.status === 401 && attempt === 0) {

@@ -56,6 +56,8 @@ export const ALL_SPOKEN_LINES: readonly HouseLine[] = [INTRO_LINE, ...HOUSE_LINE
 export interface HouseCall extends TimedCall { key: string; text: string }
 
 const PARSED = new Map(HOUSE_LINES.map((l) => [l.key, parseCall(l.text).events]));
+const HOUSE_ID = "house:";
+export const isHouseCall = (id: string) => id.startsWith(HOUSE_ID);
 
 export function planHouse(seed: number): HouseCall[] {
   const random = makeRandom(seed ^ 0x5bd1e995);
@@ -65,7 +67,7 @@ export function planHouse(seed: number): HouseCall[] {
     const [line] = pool.splice(Math.floor(random() * pool.length), 1);
     if (!line) break;
     const atMs = Math.round(at);
-    plan.push({ id: `house:${line.key}`, key: line.key, text: line.text, atMs, events: PARSED.get(line.key)! });
+    plan.push({ id: `${HOUSE_ID}${line.key}`, key: line.key, text: line.text, atMs, events: PARSED.get(line.key)! });
   }
   return plan;
 }

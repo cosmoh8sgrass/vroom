@@ -21,8 +21,12 @@ const SHAKES: Partial<Record<Moment["type"], number>> = { explode: 13, drop: 11,
 /** A racer on the phone has to say something. */
 const PHONE = ["CAN'T TALK", "YES, MUM", "I'M AT WORK", "WHO IS THIS?", "NEW PHONE", "ON MUTE"];
 
-/** A name over a runner's head, in screen pixels. */
-interface Tag { id: number; x: number; y: number; w: number; size: number; loud: number; off: boolean; ground: number }
+/** A name over a runner's head, or their face at the edge when they are off the screen, in screen pixels. */
+interface Tag { id: number; x: number; y: number; w: number; size: number; loud: number; off: boolean; face: number }
+/** Track units a runner lying down reaches up, about how thick they are. */
+const LYING = 52;
+/** Between the middles of two faces of runners off the screen, which are 42 across. */
+const FACE_GAP = 46;
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const ease = (u: number) => { const n = clamp(u, 0, 1); return n * n * (3 - 2 * n); };
@@ -843,14 +847,40 @@ export class Stage {
     const tags = this.sim.state.racers.map((r): Tag => {
       const a = acts[r.id];
       const spot = this.lane(r.id + a.lane);
-      const x = (this.shown[r.id] + a.along) * v.ppu - v.cam + spot.x + a.dx * spot.scale;
+      const standing = -BODIES[r.id].top[1] * a.sy;
+      // Lying down, a runner is only about as tall as they are thick, and their middle is off to one side of their
+      // feet. Spinning about their middle, they still reach up.
+      const lying = a.pivot === 0 ? ease((Math.abs(a.angle) - 0.6) / 0.8) : 0;
+      const tall = a.pivot === 0 ? standing + (LYING * a.sx - standing) * lying : standing * (Math.abs(a.angle) > 1 ? 0.62 : 1);
+      const middle = (standing / 2) * Math.sin(a.angle) * lying;
+      const x = (this.shown[r.id] + a.along) * v.ppu - v.cam + spot.x + (a.dx + middle) * spot.scale;
       const loud = clamp(this.glow[r.id] / 0.4, 0, 1);
       const size = clamp(12 * spot.scale, 9, 15) * (1 + loud * 0.4);
       c.font = `${size}px "Dela Gothic One"`;
-      const tall = -BODIES[r.id].top[1] * a.sy * (Math.abs(a.angle) > 1 ? 0.62 : 1);
       const y = spot.y - (Math.max(tall, 40) + Math.max(a.lift, 0) + 20) * spot.scale;
-      return { id: r.id, x, y, w: c.measureText(RACERS[r.id].name).width + size, size, loud, off: x < -20 || x > v.w + 20, ground: spot.y };
+      return { id: r.id, x, y, w: c.measureText(RACERS[r.id].name).width + size, size, loud, off: x < -20 || x > v.w + 20, face: spot.y - 24 };
     });
+    // Faces of runners off the same edge in next-door lanes would cover each other: stack them a face apart,
+    // each group centred where its lanes are, but never down behind the desk or up into the header.
+    const lowest = this.lane(5).y - 24;
+    const highest = Math.min(lowest, Math.max(v.top - 40, 64));
+    const group = (members: Tag[]) => {
+      const gap = Math.min(FACE_GAP, (lowest - highest) / Math.max(1, members.length - 1));
+      const middle = members.reduce((sum, t) => sum + t.face, 0) / members.length;
+      return { members, gap, top: clamp(middle - ((members.length - 1) * gap) / 2, highest, lowest - (members.length - 1) * gap) };
+    };
+    for (const ahead of [false, true]) {
+      const groups: ReturnType<typeof group>[] = [];
+      for (const tag of tags.filter((t) => t.off && t.x > v.w === ahead).sort((a, b) => a.face - b.face)) {
+        groups.push(group([tag]));
+        while (groups.length > 1) {
+          const [p, q] = groups.slice(-2);
+          if (q.top - (p.top + (p.members.length - 1) * p.gap) >= FACE_GAP) break;
+          groups.splice(-2, 2, group([...p.members, ...q.members]));
+        }
+      }
+      for (const { members, top, gap } of groups) members.forEach((tag, i) => (tag.face = top + i * gap));
+    }
     // Runners side by side in next-door lanes, like everyone on the slanted start line, would have one
     // name printed over the other: slide each pair apart just far enough.
     const shown = tags.filter((t) => !t.off).sort((a, b) => a.x - b.x || b.id - a.id);
@@ -876,7 +906,7 @@ export class Stage {
       // Somebody dropped off the screen: show who, and which way.
       const ahead = x > v.w;
       const bx = ahead ? v.w - 30 : 30;
-      const by = tag.ground - 24;
+      const by = tag.face;
       c.fillStyle = INK;
       c.beginPath();
       c.arc(bx, by, 21, 0, 7);
@@ -935,8 +965,9 @@ export class Stage {
     const short = v.h <= 480;
     const small = v.w < 720 && !short;
     const x0 = small ? 34 : Math.max(170, v.w * 0.3);
-    // The header buttons fit in 300 px, as src/ui/Track.tsx keeps them; the flag and the leader's face stick out 20.
-    const x1 = small ? v.w - 40 : Math.min(v.w * 0.7, v.w - 340);
+    // The header buttons fit in 300 px, as src/ui/Track.tsx keeps them, and in 240 on a low screen, which only
+    // shows their icons; the flag and the leader's face stick out 20. A strip too short to read still runs forwards.
+    const x1 = Math.max(x0 + 48, small ? v.w - 40 : Math.min(v.w * 0.7, v.w - (short ? 280 : 340)));
     const y = short ? 30 : small ? (tall ? 84 : 66) : 40;
     const size = v.w < 720 ? 27 : 34;
     c.strokeStyle = INK;
@@ -1013,9 +1044,11 @@ export class Stage {
       const k = place === 0 ? 1.28 : 1;
       c.scale(k, k);
       p.halo = true;
+      p.number = place + 1;
       BODIES[who].draw(p, pose);
       p.halo = false;
       BODIES[who].draw(p, pose);
+      p.number = null;
       c.restore();
     }
     c.restore();

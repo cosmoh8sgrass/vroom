@@ -157,7 +157,7 @@ const grandma: Art = (p, pose) => {
     c.font = '13px "Dela Gothic One"';
     c.textAlign = "center";
     c.textBaseline = "middle";
-    c.fillText("2", fx - 13, -97 + y);
+    c.fillText(String(p.number ?? 2), fx - 13, -97 + y);
   });
   wheel(-27, 14);
   // Seat back, then the rider, then the body of the scooter.

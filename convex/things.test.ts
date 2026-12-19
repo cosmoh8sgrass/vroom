@@ -1,6 +1,9 @@
 import { expect, test, vi } from "vitest";
 import { planHouse } from "../shared/house";
+import { parseCall } from "../shared/parser";
+import { THINGS } from "../shared/things";
 import { api, internal } from "./_generated/api";
+import { limiter } from "./limits";
 import { ANNA, BEN, goTo, network, openRoom, say, settle, setup, watch, type T } from "./test.setup";
 import { casterName } from "./text";
 
@@ -66,6 +69,18 @@ test("the museum hangs finished pictures first, then the things still waiting fo
   });
   const { things } = await t.query(api.things.museum, {});
   expect(things.map((r) => [r.word, r.url === null])).toEqual([["piano", false], ["shark", true], ["anvil", true]]);
+});
+
+test("a wall of things still waiting for a picture doesn't bury the pictures", async () => {
+  const t = setup();
+  await t.run(async (ctx) => {
+    const imageId = await ctx.storage.store(picture());
+    const row = { firstCaster: "Golden Otter", count: 1, attempts: 1, lastAttemptAt: 0 };
+    for (const word of [...THINGS.keys()].slice(0, 40)) await ctx.db.insert("things", { ...row, word, status: "failed" });
+    for (const word of ["piano", "anvil"]) await ctx.db.insert("things", { ...row, word, status: "ready", imageId });
+  });
+  const { things } = await t.query(api.things.museum, {});
+  expect(things.map((r) => r.url !== null)).toEqual([true, true, ...Array<boolean>(12).fill(false)]);
 });
 
 test("a thing called while nothing can be drawn still hangs in the museum, with the first caller's name", async () => {
@@ -156,7 +171,7 @@ test("pictures can be drawn again, and the old one stays up until a new one is i
   const files = async () => await t.run(async (ctx) => (await ctx.db.system.query("_storage").take(10)).length);
   const first = (await thing(t, "piano"))!.imageId;
   vi.advanceTimersByTime(MINUTE_MS);
-  expect(await t.mutation(internal.things.redraw, {})).toBe(2);
+  expect(await t.mutation(internal.things.redraw, {})).toEqual({ started: 2, more: false, cursor: null });
   expect(await thing(t, "piano")).toMatchObject({ status: "ready", imageId: first });
   await settle(t);
   const second = (await thing(t, "piano"))!.imageId;
@@ -165,10 +180,27 @@ test("pictures can be drawn again, and the old one stays up until a new one is i
 
   tregIsDown();
   vi.spyOn(console, "error").mockImplementation(() => {});
-  expect(await t.mutation(internal.things.redraw, { words: ["piano", "shark"] })).toBe(1);
+  expect(await t.mutation(internal.things.redraw, { words: ["piano", "shark"] })).toEqual({ started: 1, more: false, cursor: null });
   await settle(t);
   expect(await thing(t, "piano")).toMatchObject({ status: "ready", imageId: second });
   expect(await files()).toBe(2);
+});
+
+test("drawing every picture again goes a few hundred at a time, as one mutation may only start a thousand", async () => {
+  const t = setup();
+  const words = [...THINGS.keys()].slice(0, 1100);
+  await t.run(async (ctx) => {
+    const imageId = await ctx.storage.store(picture());
+    for (const word of words) await ctx.db.insert("things", { word, status: "ready", imageId, firstCaster: "The house", count: 0, attempts: 1, lastAttemptAt: 0 });
+  });
+  const scheduled = async () => await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").take(2000)).length);
+  const first = await t.mutation(internal.things.redraw, {});
+  expect(first).toMatchObject({ started: 500, more: true });
+  const second = await t.mutation(internal.things.redraw, { cursor: first.cursor! });
+  expect(second).toMatchObject({ started: 500, more: true });
+  expect(await t.mutation(internal.things.redraw, { cursor: second.cursor! })).toEqual({ started: 100, more: false, cursor: null });
+  expect(await scheduled()).toBe(1100);
+  await expect(t.mutation(internal.things.redraw, { words })).rejects.toThrow("At most 500");
 });
 
 test("a picture whose drawing died halfway doesn't stay blank for ever", async () => {
@@ -217,6 +249,21 @@ test("one browser can only have so many pictures drawn an hour", async () => {
   expect(await drawn()).toBe(12);
   await shout(t, `Kevin is hit by a ${words.at(-1)}`, BEN);
   expect(await drawn()).toBe(13);
+});
+
+test("calling new things while the whole site is out of pictures doesn't use up the household's day", async () => {
+  const t = setup();
+  tregWorks();
+  const home = t.withRequestMetadata({ ip: "203.0.113.7" });
+  const words = [...THINGS.keys()].filter((w) => parseCall(`Kevin is hit by a ${w}`).events.some((e) => e.thing === w)).slice(0, 61);
+  const { race } = await openRoom(home);
+  goTo(race, 1000);
+  const hit = async (i: number) => expect((await say(home, race, `Kevin is hit by a ${words[i]}`, { casterId: `made-up-home-browser-${i}`, source: "typed" })).status).toBe("ok");
+  await t.run(async (ctx) => void (await limiter.limit(ctx, "pictureSite", { count: 200 })));
+  for (let i = 0; i < 60; i++) await hit(i);
+  await t.run(async (ctx) => await limiter.reset(ctx, "pictureSite"));
+  await hit(60);
+  expect(await thing(t, words[60])).toMatchObject({ status: "drawing", attempts: 1 });
 });
 
 test("only words from the list can reach the picture service", async () => {

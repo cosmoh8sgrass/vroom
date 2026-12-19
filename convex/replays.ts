@@ -63,6 +63,8 @@ export const allow = internalMutation({
     const no = await objection(ctx, mine);
     if (no) return no;
     if (!(await limiter.limit(ctx, "recording", { key: mine.casterId })).ok) return "refused";
+    // Look before spending the place's share of this race: friends refused while the site is full may try again later.
+    if (!(await limiter.check(ctx, "recordingSite")).ok) return "refused";
     const place = await placeOf(ctx);
     if (place && !(await limiter.limit(ctx, "recordingPlace", { key: `${place}:${mine.raceId}` })).ok) return "refused";
     return (await limiter.limit(ctx, "recordingSite")).ok ? null : "refused";

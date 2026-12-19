@@ -25,10 +25,11 @@ export async function ensureThing(ctx: MutationCtx, word: string, casterId: stri
   // Check first, then spend: a blocked caster shouldn't use up the site's budget.
   const mine = await limiter.limit(ctx, "picture", { key: casterId });
   if (!mine.ok) return;
+  // Look before spending the place's share: a site that has run out shouldn't also use up a household's day.
+  if (!(await limiter.check(ctx, "pictureSite")).ok) return;
   const place = await placeOf(ctx);
   if (place && !(await limiter.limit(ctx, "picturePlace", { key: place })).ok) return;
-  const site = await limiter.limit(ctx, "pictureSite");
-  if (!site.ok) return;
+  if (!(await limiter.limit(ctx, "pictureSite")).ok) return;
   await ctx.db.patch("things", id, { status: "drawing", attempts: (row?.attempts ?? 0) + 1, lastAttemptAt: now });
   await ctx.scheduler.runAfter(0, internal.things.draw, { word, askedAt: now });
 }
@@ -134,15 +135,17 @@ export const drawn = internalMutation({
 });
 
 const MUSEUM_SIZE = 240;
+/** Two rows of things still waiting for a picture show what is coming. A whole wall of them looks unfinished. */
+const STAND_INS = 12;
 
-/** The wall of everything anyone has shouted into existence: pictures first, then the rest, each newest first. */
+/** The wall of everything anyone has shouted into existence: pictures first, then a few of the rest, each newest first. */
 export const museum = query({
   args: {},
   handler: async (ctx) => {
     const newest = async (status: Doc<"things">["status"], n: number) =>
       n > 0 ? await ctx.db.query("things").withIndex("by_status", (q) => q.eq("status", status)).order("desc").take(n) : [];
     const ready = await newest("ready", MUSEUM_SIZE);
-    const left = MUSEUM_SIZE - ready.length;
+    const left = Math.min(STAND_INS, MUSEUM_SIZE - ready.length);
     const waiting = [...(await newest("drawing", left)), ...(await newest("failed", left))];
     const rows = [...ready, ...waiting.sort((a, b) => b._creationTime - a._creationTime).slice(0, left)];
     const careers = await ctx.db.query("careers").withIndex("by_racer").take(6);
@@ -176,18 +179,23 @@ export const prepare = internalMutation({
   },
 });
 
+/** A mutation may start at most 1,000 other functions. This also keeps one run to about $1.50. */
+const REDRAWS_PER_RUN = 500;
+
 /**
  * Draw finished pictures again after the prompt changes: the given words, or every one, at about
  * $0.003 each. Run once per deployment: npx convex run things:redraw
+ * While it answers more: true, run it again with the cursor it gave: npx convex run things:redraw '{"cursor":"..."}'
  */
 export const redraw = internalMutation({
-  args: { words: v.optional(v.array(v.string())) },
-  handler: async (ctx, { words }) => {
-    const rows = words
-      ? await Promise.all(words.map(async (word) => await ctx.db.query("things").withIndex("by_word", (q) => q.eq("word", word)).unique()))
-      : await ctx.db.query("things").withIndex("by_status", (q) => q.eq("status", "ready")).take(1200);
+  args: { words: v.optional(v.array(v.string())), cursor: v.optional(v.string()) },
+  handler: async (ctx, { words, cursor }) => {
+    if (words && words.length > REDRAWS_PER_RUN) throw new Error(`At most ${REDRAWS_PER_RUN} words at a time`);
+    const { page, isDone, continueCursor } = words
+      ? { page: await Promise.all(words.map(async (word) => await ctx.db.query("things").withIndex("by_word", (q) => q.eq("word", word)).unique())), isDone: true, continueCursor: null }
+      : await ctx.db.query("things").withIndex("by_status", (q) => q.eq("status", "ready")).paginate({ cursor: cursor ?? null, numItems: REDRAWS_PER_RUN });
     let started = 0;
-    for (const row of rows) {
+    for (const row of page) {
       // It stays "ready" so the old picture is shown until the new one replaces it.
       if (row?.status !== "ready") continue;
       const askedAt = Date.now();
@@ -195,7 +203,7 @@ export const redraw = internalMutation({
       await ctx.scheduler.runAfter(started * APART_MS, internal.things.draw, { word: row.word, askedAt });
       started++;
     }
-    return started;
+    return { started, more: !isDone, cursor: isDone ? null : continueCursor };
   },
 });
 

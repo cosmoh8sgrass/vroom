@@ -3,10 +3,11 @@ import { TRACK_LENGTH } from "../../shared/sim";
 import type { View } from "./scenery";
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
-/** Long enough to see a call land, or for as long as what it did lasts, up to a point. */
-const NAMED_FOR = 2.5;
-const NAMED_MOST = 4;
+/** How long a call's words stay up, and so how long whoever it named stays in the shot. */
+export const CAPTION_S = 5.2;
 const PUNCH_FOR = 0.7;
+/** Share of the wide shot kept on each side of the runner it is for, so none of them is cut in half. */
+const ROOM = 0.2;
 
 /** Decides how much of the track is on screen and where, by writing the view's ppu and cam. */
 export class Camera {
@@ -17,8 +18,11 @@ export class Camera {
   /** Seconds since each runner was last named. */
   private named = RACERS.map(() => Infinity);
   private newest = -1;
-  /** Whether the newest named runner gets the wide shot. Null until the next frame, which decides. */
-  private wide: boolean | null = null;
+  /**
+   * Whether the newest named runner has the wide shot. It only ever goes on while their words are up, so
+   * the zoom changes once for a call, not every time they wander near the edge.
+   */
+  private wide = false;
   private punched = { id: -1, age: PUNCH_FOR };
 
   constructor(private readonly view: View) {}
@@ -35,15 +39,16 @@ export class Camera {
     this.view.cam = this.left * this.view.ppu;
     this.named = RACERS.map(() => Infinity);
     this.newest = -1;
-    this.wide = null;
+    this.wide = false;
     this.punched = { id: -1, age: PUNCH_FOR };
   }
 
   /** Somebody called this runner: whatever happens to them gets seen. */
   name(id: number): void {
+    // The same runner again, like a banana they were sent at reaching them, keeps the shot they had.
+    if (id !== this.newest) this.wide = false;
     this.named[id] = 0;
     this.newest = id;
-    this.wide = null;
   }
 
   /** Your own call landed: a quick push in on whoever it was about. */
@@ -67,34 +72,37 @@ export class Camera {
     const base = this.base;
     this.punched.age += dt;
     this.named = this.named.map((age) => age + dt);
-    const fresh = (id: number) => this.named[id] < (busy[id] ? NAMED_MOST : NAMED_FOR);
-    // Decided once, on what was on screen when they were named: a runner already in view stays in view
-    // anyway, and asking again every frame zooms in and out all race long.
-    if (this.newest >= 0 && this.wide === null) {
+    const fresh = (id: number) => this.named[id] < CAPTION_S;
+    if (this.newest < 0 || !fresh(this.newest)) this.wide = false;
+    else if (!this.wide) {
+      // Named out of the shot, or drifting off its back edge, as somebody running the wrong way does.
       const at = this.screen(xs[this.newest]);
       this.wide = at < v.w * 0.12 || at > v.w;
     }
-    const focus = this.newest >= 0 && this.wide && fresh(this.newest) ? xs[this.newest] : null;
+    const focus = this.wide ? xs[this.newest] : null;
     // Everyone who is leading, or has just had something happen to them, stays in view.
     const must = [xs[order[0]], xs[order[1]], xs[order[2]], ...xs.filter((_, id) => busy[id] || fresh(id))];
     let high = Math.max(...must);
     let low = Math.max(Math.min(...must), high - base * 1.15);
-    // Somebody just named out of the shot, or about to drop off its back edge: a wider view with room
-    // around them, and if even that is not enough, the leaders can wait.
+    // The wide shot: as much as fits around them, and if even that is not enough, the leaders can wait.
     const stretch = focus !== null;
     if (stretch) {
-      low = Math.max(Math.min(...must), high - base * 2.1);
+      low = Math.max(Math.min(...must), high - base * 1.9);
       if (focus < low) {
         low = focus;
-        high = Math.min(high, focus + base * 2.1);
+        high = Math.min(high, focus + base * 1.9);
       }
     }
-    const want = clamp(high - low + base * (stretch ? 0.7 : 0.42), base * 0.8, base * (stretch ? 2.8 : 1.4));
+    const want = stretch ? clamp((high - low + base * 0.3) / (1 - ROOM), base * 0.8, base * 2.8) : clamp(high - low + base * 0.42, base * 0.8, base * 1.4);
     // Widening for a call has to be quick, or the joke is over before it is in view.
-    this.units += (want - this.units) * (1 - Math.exp(-dt * (stretch ? 5 : 1.6)));
+    const was = this.units;
+    this.units += (want - this.units) * (1 - Math.exp(-dt * (stretch ? 5 : want > this.units ? 3 : 1.6)));
+    // Zoomed about whoever the shot is for, or the middle: about the left edge, zooming in pushes the leaders off.
+    this.left += (was - this.units) * (stretch ? clamp((focus - this.left) / was, 0, 1) : 0.5);
     v.ppu = v.w / this.units;
     const middle = Math.min((high + low) / 2, TRACK_LENGTH + 8);
-    const aim = started ? middle - this.units * (stretch ? 0.5 : 0.47) : -this.units * 0.3;
+    let aim = started ? middle - this.units * (stretch ? 0.5 : 0.47) : -this.units * 0.3;
+    if (started && stretch) aim = clamp(aim, focus - this.units * (1 - ROOM), focus - this.units * ROOM);
     // Eased in track units, so a change of zoom doesn't slide the whole world sideways.
     this.left = Math.abs(aim - this.left) > this.units ? aim : this.left + (aim - this.left) * (1 - Math.exp(-dt * 4.5));
     v.cam = this.left * v.ppu;

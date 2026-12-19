@@ -395,6 +395,8 @@ function isVerbHere(words: { raw: string; w: string }[], i: number): boolean {
   // "Give Kevin cookies" and "Grandma hands the crab flowers" are presents.
   const giving = words[i - 2]?.w === "the" ? words[i - 3] : words[i - 2];
   if (giving && /^(?:giv(?:e|es|ing)|gave|hands?|brings?|brought|buys?|bought|feeds?|fed|serves?|offers?|sends?|sent|pass(?:es)?)$/.test(giving.w)) return false;
+  // "...and swings it round her head": where a verb would go, a word followed by "it" or "round" is something somebody does.
+  if (/^(?:it|them|him|her|round|around|about)$/.test(words[i + 1]?.raw ?? "") && (!before || /^(?:and|or|but|so|just|also|now)$/.test(before.raw))) return true;
   if (before) {
     // "Kevin ducks", but "Kevin's ducks" and "kevins ducks" are his.
     if (racerCalled(before.w) !== undefined) return !/s$/.test(before.raw);

@@ -173,6 +173,8 @@ const LINES: [said: string, happens: string[]][] = [
   ["a monkey steals the icecream", ["A chimpanzee drops in"]],
   ["Kevin gets struck by a meteor", ["A meteor lands on Kevin"]],
   ["Kevin gets sucked into a black hole.", ["Kevin falls down a hole"]],
+  ["Grandma grabs a rubber chicken and swings it round her head", ["Grandma grabs a rubber chicken"]],
+  ["Kevin trips and slides around", ["Kevin falls over", "Kevin spins out"]],
   // The world
   ["It stops raining.", ["The sky clears"]],
   ["Time stops.", ["Slow motion"]],
@@ -268,6 +270,11 @@ test("'does not', 'won't' and 'cannot' stop the thing from happening", () => {
 
 test("'nobody moves' halfway through a sentence doesn't stop the race", () => {
   for (const said of ["nobody moves like grandma", "nobody moves faster than kevin"]) expect(parseCall(said).events.map((e) => e.effect), said).not.toContain("stop");
+});
+
+test("a word doing a verb's job is not a thing, so nothing gets drawn for it", () => {
+  const said = "Grandma pulls a rubber chicken out of her handbag and swings it round her head";
+  expect(parseCall(said).events.map((e) => e.thing)).not.toContain("swing");
 });
 
 test("only allow-listed words are ever treated as things", () => {

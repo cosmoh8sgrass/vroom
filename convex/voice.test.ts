@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
+import { limiter } from "./limits";
 import { ANNA, BEN, goTo, network, openRoom, RACE_SURELY_OVER_MS, say, settle, setup, watch, type T } from "./test.setup";
 
 function assemblyWorks() {
@@ -89,6 +90,24 @@ test("one address can't use up the whole site's spoken recaps", async () => {
   const spoken = await t.run(async (ctx) => (await ctx.db.query("races").take(100)).map((r) => r.recapId !== undefined));
   expect(spoken.slice(0, 61).filter(Boolean)).toHaveLength(60);
   expect(spoken[61]).toBe(true);
+});
+
+test("races finished while the whole site is out of recaps don't use up the household's day", async () => {
+  const t = setup();
+  assemblyWorks();
+  const races = [];
+  for (let i = 0; i < 61; i++) races.push((await openRoom(t, `made-up-browser-${i}`)).race);
+  goTo(races[0], 5000);
+  for (const [i, race] of races.entries()) await say(t, race, "Moose falls asleep", { casterId: `made-up-browser-${i}`, source: "typed" });
+  goTo(races[0], RACE_SURELY_OVER_MS);
+  const home = t.withRequestMetadata({ ip: "203.0.113.7" });
+  await t.run(async (ctx) => void (await limiter.limit(ctx, "recapSite", { count: 300 })));
+  for (const race of races.slice(0, 60)) await home.mutation(api.rooms.finish, { raceId: race.id });
+  await settle(t);
+  await t.run(async (ctx) => await limiter.reset(ctx, "recapSite"));
+  await home.mutation(api.rooms.finish, { raceId: races[60].id });
+  await settle(t);
+  expect(await t.run(async (ctx) => (await ctx.db.get("races", races[60].id))?.recapId !== undefined)).toBe(true);
 });
 
 test("a race nobody called costs nothing", async () => {

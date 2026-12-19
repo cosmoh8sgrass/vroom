@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RACERS } from "../../shared/cast";
 import { parseCall } from "../../shared/parser";
 import { standings, TICKS_PER_SECOND } from "../../shared/sim";
+import { act, type Act } from "./acting";
 import type { Camera } from "./camera";
 import { Show, type RaceView } from "./show";
 
@@ -82,6 +83,21 @@ describe("show", () => {
     expect(view.top).toBeGreaterThan(0);
     expect(view.bottom - view.top).toBeGreaterThanOrEqual(6 * 22);
     expect(view.bottom).toBeLessThanOrEqual(view.h);
+  });
+
+  it("stacks the faces of runners off the same edge in next-door lanes so none covers another", () => {
+    // Held sideways the lanes are 22 px apart, and the faces 42 across.
+    const screen = open(568, 320);
+    screen.play(6000);
+    const stage = screen.show.stage as unknown as { shown: number[]; view: { cam: number; ppu: number }; tags: (acts: Act[]) => { off: boolean; x: number; face: number }[] };
+    const state = screen.show.stage.state;
+    const left = stage.view.cam / stage.view.ppu;
+    // Grandma, Toast and Pigeon well behind the shot, the others in it.
+    stage.shown = state.racers.map((r) => (r.id >= 1 && r.id <= 3 ? left - 120 : left + 40));
+    const tags = stage.tags(state.racers.map((r) => act(r, state, state.tick, stage.shown[r.id], 0)));
+    const faces = tags.filter((t) => t.off).map((t) => t.face).sort((a, b) => a - b);
+    expect(faces).toHaveLength(3);
+    for (let i = 1; i < faces.length; i++) expect(faces[i] - faces[i - 1]).toBeGreaterThanOrEqual(42);
   });
 
   it("still knows which calls were yours after a visit to the museum", () => {

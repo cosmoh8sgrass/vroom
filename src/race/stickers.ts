@@ -236,17 +236,19 @@ function crate(word: string): Sticker {
 export class Stickers {
   private ready = new Map<string, Sticker>();
   private standIns = new Map<string, Sticker>();
-  private loading = new Set<string>();
+  /** The picture each word should have. A redrawn thing gets a new one, which replaces what is up. */
+  private wanted = new Map<string, string>();
   private arrived = new Map<string, number>();
 
   /** Told every time the database has news about a picture. */
   update(pictures: readonly PictureView[]): void {
     for (const { word, url } of pictures) {
-      if (!url || this.ready.has(word) || this.loading.has(word)) continue;
-      this.loading.add(word);
+      if (!url || this.wanted.get(word) === url) continue;
+      this.wanted.set(word, url);
       void fromPicture(url)
         .then((sticker) => {
-          if (!sticker) return;
+          // An older picture that took longer to load must not cover the newer one.
+          if (!sticker || this.wanted.get(word) !== url) return;
           this.ready.set(word, sticker);
           this.arrived.set(word, performance.now());
         })

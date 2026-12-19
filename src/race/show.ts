@@ -4,6 +4,7 @@ import { TICKS_PER_SECOND, type TimedCall } from "../../shared/sim";
 import { sfxForEffect, type SfxName } from "../audio/sfx";
 import { sound } from "../audio/sound";
 import { echoes } from "../lib/echo";
+import { CAPTION_S } from "./camera";
 import { Stage } from "./stage";
 import type { PictureView } from "./stickers";
 
@@ -54,7 +55,7 @@ export interface Snapshot {
 
 interface Pending extends CallView { serverId: string | null; addedAt: number }
 
-const CAPTION_MS = 5200;
+const CAPTION_MS = CAPTION_S * 1000;
 const PODIUM_AFTER_MS = 1900;
 /** How long the podium waits for a third runner before it goes up without one. */
 const PODIUM_LATEST_MS = 5500;

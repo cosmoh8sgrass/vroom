@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { RACERS } from "../../shared/cast";
 import type { GameEvent } from "../../shared/effects";
+import { parseCall } from "../../shared/parser";
 import type { CallView, Caption } from "../race/show";
-import { calledIt, clip, firstEver } from "./moments";
+import { calledIt, clip, firstEver, namedNobody, prediction } from "./moments";
 
 const call = (id: string, atMs: number, events: GameEvent[]): CallView => ({ id, casterName: `Caster ${id}`, text: "", source: "typed", atMs, events, improvised: false, heardMs: null });
 const caption = (events: GameEvent[], by: string | null = "Velvet Otter"): Caption => ({ key: "k", text: "", by, mine: false, events, improvised: false, heardMs: null });
@@ -46,5 +48,25 @@ describe("clip", () => {
     const finished = `${"Moose runs ".repeat(18)}fast.`.padStart(200, "a");
     expect(clip(finished)).toBe(finished);
     expect(clip("a".repeat(200))).toBe("a".repeat(200));
+  });
+});
+
+describe("namedNobody", () => {
+  it("says nothing about a short spoken lead-in, as the real call is on its way", () => {
+    expect(namedNobody("Oh no!", "voice")).toBeNull();
+    expect(namedNobody(" Wow ", "voice")).toBeNull();
+  });
+  it("waits before telling a longer spoken phrase off, but tells typing straight away", () => {
+    expect(namedNobody("Oh my goodness look at that", "voice")?.waitMs).toBeGreaterThanOrEqual(1000);
+    expect(namedNobody("Oh no", "typed")).toMatchObject({ waitMs: 0 });
+  });
+});
+
+describe("prediction", () => {
+  it("is heard as backing that runner, which is what the podium stamp looks for", () => {
+    for (const { id } of RACERS) {
+      const said = { ...call("p", 4000, []), events: parseCall(prediction(id), { lastRacer: null }).events };
+      expect(calledIt([said], id, 30_000)?.id).toBe("p");
+    }
   });
 });

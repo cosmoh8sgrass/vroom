@@ -1,12 +1,13 @@
 import { RACERS } from "./cast";
 import { withArticle, type EffectId } from "./effects";
+import { isHouseCall } from "./house";
 import { makeRandom, type Moment, type RaceState } from "./sim";
 
-// The few words the house caster says after a race somebody called. Built from
-// what happened in the race, never from what people typed, so it is always safe
-// to read out loud.
+// The few words the house caster says after a race somebody called: what the
+// callers did to the runners. Built from what happened in the race, never from
+// what people typed, so it is always safe to read out loud.
 
-const PAST: Partial<Record<EffectId, (m: Moment, thing: string, other: string) => string>> = {
+const PAST: Partial<Record<EffectId, (thing: string, other: string) => string>> = {
   sleep: () => "took a nap",
   trip: () => "fell flat",
   hole: () => "fell down a hole",
@@ -24,44 +25,94 @@ const PAST: Partial<Record<EffectId, (m: Moment, thing: string, other: string) =
   tiny: () => "shrank",
   teleport: () => "bent the laws of physics",
   stuck: () => "got stuck",
-  tripOver: (_, thing) => `tripped over ${thing}`,
-  drop: (_, thing) => `was flattened by ${thing}`,
-  chasedBy: (_, thing) => `was chased by ${thing}`,
-  eatenBy: (_, thing) => `was swallowed by ${thing}`,
-  eat: (_, thing) => `ate ${thing}`,
-  ride: (_, thing) => `rode ${thing}`,
-  become: (_, thing) => `turned into ${thing}`,
-  wear: (_, thing) => `wore ${thing}`,
-  hold: (_, thing) => `carried ${thing}`,
-  kick: (_, __, other) => `walloped ${other}`,
-  swap: (_, __, other) => `swapped places with ${other}`,
-  fight: (_, __, other) => `fought ${other}`,
-  piggyback: (_, __, other) => `rode on ${other}`,
+  dizzy: () => "got very confused",
+  tired: () => "ran out of puff",
+  stop: () => "stopped dead",
+  scared: () => "panicked",
+  angry: () => "lost the plot",
+  celebrate: () => "celebrated far too early",
+  dropback: () => "drifted to the back",
+  spin: () => "spun out",
+  sing: () => "burst into song",
+  ghost: () => "turned invisible",
+  clone: () => "multiplied",
+  boost: () => "found another gear",
+  fly: () => "took off",
+  lead: () => "went for the lead",
+  love: (thing, other) => (other || thing ? `fell in love with ${other || thing}` : "fell in love"),
+  tripOver: (thing) => `tripped over ${thing}`,
+  drop: (thing) => `was flattened by ${thing}`,
+  chasedBy: (thing) => `was chased by ${thing}`,
+  eatenBy: (thing) => `was swallowed by ${thing}`,
+  eat: (thing) => `ate ${thing}`,
+  ride: (thing) => `rode ${thing}`,
+  become: (thing) => `turned into ${thing}`,
+  wear: (thing) => `wore ${thing}`,
+  hold: (thing) => `carried ${thing}`,
+  throw: (thing, other) => `threw ${thing} at ${other}`,
+  kick: (_, other) => `walloped ${other}`,
+  swap: (_, other) => `swapped places with ${other}`,
+  fight: (_, other) => `fought ${other}`,
+  piggyback: (_, other) => `rode on ${other}`,
+  hug: (_, other) => `hugged ${other}`,
+  chase: (_, other) => `chased ${other}`,
+  overtake: (_, other) => `overtook ${other}`,
+};
+/** A winner who only had these just won. Anything else and they "still won". */
+const NOT_A_SETBACK = new Set<string>(["boost", "fly", "lead", "ride", "overtake", "kick", "throw", "chase", "piggyback"]);
+
+const WORLD_PAST: Partial<Record<EffectId, string>> = {
+  rain: "It poured with rain", snow: "It snowed", storm: "A storm blew through", night: "The lights went out", disco: "The track turned into a disco",
+  earthquake: "The ground shook", lowgravity: "Gravity switched off", slowmo: "Time slowed down", wind: "A gale blew through", fog: "The fog rolled in",
+  lava: "The floor was lava", confetti: "It rained confetti",
 };
 
-function story(state: RaceState, who: number, limit: number): string {
-  const seen = new Set<string>();
-  for (const m of state.moments) {
-    if (m.who !== who || m.type === "finish" || m.type === "start") continue;
-    const line = PAST[m.type]?.(m, m.thing ? withArticle(m.thing) : "", m.other === undefined ? "" : RACERS[m.other].name);
-    if (line) seen.add(line);
+const QUIPS = ["We wish them well.", "An inquiry will follow.", "That is racing.", "The insurers have been told.", "Nobody saw that coming."];
+const CALM = ["What a race.", "Extraordinary scenes."];
+
+interface Tale { name: string; lines: string[]; count: number; newest: number; setback: boolean }
+
+/** What people's calls did to one runner: each different thing once, newest last. */
+function tale(called: Moment[], who: number): Tale {
+  const said: string[] = [];
+  let newest = -1;
+  let setback = false;
+  for (const m of called) {
+    const line = m.who === who ? PAST[m.type as EffectId]?.(m.thing ? withArticle(m.thing) : "", m.other === undefined ? "" : RACERS[m.other].name) : undefined;
+    if (!line) continue;
+    said.push(line);
+    newest = m.tick;
+    setback ||= !NOT_A_SETBACK.has(m.type);
   }
-  const lines = [...seen].slice(-limit);
-  return lines.length < 2 ? (lines[0] ?? "") : `${lines.slice(0, -1).join(", ")} and ${lines[lines.length - 1]}`;
+  return { name: RACERS[who].name, lines: [...new Set(said.reverse())].reverse(), count: said.length, newest, setback };
+}
+
+const and = (lines: string[]) => lines.join(" and ");
+
+/** The runners who got the worst of it, worst first, in at most `room` short clauses. */
+function others(hit: Tale[], room: number): string {
+  if (hit.length === 0) return "";
+  const [a, b] = hit;
+  if (!b || room === 1) return `${a.name} ${and(a.lines.slice(-room))}`;
+  const line = a.lines.at(-1)!;
+  // "Moose and Toast caught fire", not "Moose caught fire and Toast caught fire".
+  return line === b.lines.at(-1) ? `${a.name} and ${b.name} ${line.replace(/^was\b/, "were")}` : `${a.name} ${line} and ${b.name} ${b.lines.at(-1)}`;
 }
 
 export function recap(state: RaceState, seed: number): string {
   const random = makeRandom(seed ^ 0x2545f491);
   const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
+  // The house caster only fills the quiet. What people called is the story.
+  const called = state.moments.filter((m) => m.call !== undefined && !isHouseCall(m.call));
   const winner = state.finishers[0];
-  const name = RACERS[winner].name;
-  const how = story(state, winner, 2);
-  const opening = how ? `${name} ${how}, and still won.` : `${name} wins, and somehow nothing happened to ${name} at all.`;
-  const others = RACERS.filter((r) => r.id !== winner)
-    .map((r) => ({ name: r.name, count: state.moments.filter((m) => m.who === r.id && PAST[m.type as EffectId]).length, text: story(state, r.id, 2) }))
-    .filter((r) => r.text)
-    .sort((a, b) => b.count - a.count);
-  const worst = others[0];
-  const closing = worst ? `${worst.name} ${worst.text}. ${pick(["We wish them well.", "An inquiry will follow.", "That is racing.", "The insurers have been told.", "Nobody saw that coming."])}` : pick(["What a race.", "Extraordinary scenes."]);
-  return `${opening} ${closing}`;
+  const tales = RACERS.map((r) => tale(called, r.id));
+  const won = tales[winner];
+  const mine = won.lines.slice(-2);
+  // Ties go to whoever it happened to last: the freshest disaster is the one people remember.
+  const hit = tales.filter((t, id) => id !== winner && t.count > 0).sort((a, b) => b.count - a.count || b.newest - a.newest);
+  const weather = called.filter((m) => WORLD_PAST[m.type as EffectId]).at(-1);
+  const rest = others(hit, mine.length === 2 ? 1 : 2) || (weather ? WORLD_PAST[weather.type as EffectId]! : "");
+  // The podium already says who won, so an untouched winner gets a line of its own.
+  const opening = mine.length === 0 ? `Not one of you laid a finger on ${won.name}.` : `${won.name} ${and(mine)}, and ${won.setback ? "still " : ""}won!`;
+  return [opening, rest && `${rest}.`, pick(hit.length > 0 || mine.length > 0 ? QUIPS : CALM)].filter(Boolean).join(" ");
 }

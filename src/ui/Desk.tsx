@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { RACERS } from "../../shared/cast";
 import type { Mic, MicState } from "../voice/mic";
 import { Button, MicIcon, SendIcon } from "./bits";
-import { MAX_TYPED } from "./moments";
+import { MAX_TYPED, prediction } from "./moments";
 
 /** Lines that show off something different each time. */
 const IDEAS = [
@@ -61,7 +62,9 @@ export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSen
   const [title, more] = SAYS[micState];
   // Held sideways there is only room for words that matter right now.
   const urgent = hint !== null || (micState !== "off" && !live);
-  const ideas = [0, 1, 2, 3].map((i) => IDEAS[(start + i) % IDEAS.length]);
+  // The name of the game, and the one idea that pays off only at the end, so it is always among them.
+  const [first, ...rest] = [0, 1, 2].map((i) => IDEAS[(start + i) % IDEAS.length]);
+  const ideas = [first, prediction(start % RACERS.length), ...rest];
   const example = IDEAS[start % IDEAS.length];
 
   return (
@@ -69,7 +72,7 @@ export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSen
       <MicButton mic={mic} state={micState} onClick={onMic} />
       <div className="flex min-w-0 flex-1 flex-col gap-3 max-md:w-full">
         {/* The ground under it can be anything from grass to fresh snow, so the words bring their own background. */}
-        <div className={`w-fit rounded-xl bg-ink/80 px-3.5 py-2 text-milk max-md:self-center max-md:text-center ${urgent ? "short:absolute short:bottom-full short:left-4 short:bg-ink short:px-3 short:py-1.5" : "short:hidden"}`}>
+        <div data-floats className={`w-fit rounded-xl bg-ink/80 px-3.5 py-2 text-milk max-md:self-center max-md:text-center ${urgent ? "short:absolute short:bottom-full short:left-4 short:bg-ink short:px-3 short:py-1.5" : "short:hidden"}`}>
           <p className="short:hidden font-display text-[clamp(19px,2.1vw,27px)] leading-tight">{live && talking ? "Go on…" : title}</p>
           <p className={`text-[15px] leading-snug text-balance ${hint ? "font-bold text-sun" : "text-milk/95"}`} role="status">{hint ?? (live ? <>Try “{example}”.</> : more)}</p>
         </div>
@@ -80,7 +83,11 @@ export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSen
             e.preventDefault();
             if (!text.trim()) return;
             if (onSend(text.trim(), "typed")) setText("");
-            else refused();
+            else {
+              refused();
+              // Kept to fix or send again, but the next thing typed replaces it instead of gluing on.
+              input.current?.select();
+            }
           }}
         >
           <input

@@ -24,6 +24,8 @@ test("a phrase whose words never come back is dropped, and the talking sign and 
   vi.useFakeTimers();
   const answers = [null, { text: "Toast explodes" }];
   vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+    // The connection is warmed up first, with no sound in it.
+    if (init.method === "OPTIONS") return Promise.resolve(new Response(null));
     const answer = answers.shift();
     if (answer) return Promise.resolve(new Response(JSON.stringify(answer)));
     // Never answers, like a request lost on a bad connection, until it is called off.

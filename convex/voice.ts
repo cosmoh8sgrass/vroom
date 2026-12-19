@@ -73,6 +73,8 @@ export const allowRecap = internalMutation({
     const race = await ctx.db.get("races", raceId);
     if (!race || race.recapId) return false;
     if (!(await limiter.limit(ctx, "recap", { key: race.roomId })).ok) return false;
+    // Look before spending the place's share: a site that has run out shouldn't also use up a household's day.
+    if (!(await limiter.check(ctx, "recapSite")).ok) return false;
     if (place && !(await limiter.limit(ctx, "recapPlace", { key: place })).ok) return false;
     return (await limiter.limit(ctx, "recapSite")).ok;
   },

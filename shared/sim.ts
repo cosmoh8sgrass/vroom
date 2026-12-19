@@ -56,6 +56,8 @@ export interface Prop {
   from: number;
   /** Tick at which it was hit, or null while it waits on the track. */
   hitAt: number | null;
+  /** The call that put it there. */
+  call: string;
 }
 
 export interface Moment {
@@ -64,6 +66,8 @@ export interface Moment {
   who?: number;
   other?: number;
   thing?: string;
+  /** The call that made it happen. The recap tells what people called, not what the house caster filled in. */
+  call?: string;
 }
 
 export interface RaceState {
@@ -172,7 +176,7 @@ export class RaceSim {
     while (this.nextCall < this.calls.length && tickOf(this.calls[this.nextCall]) <= s.tick) {
       const call = this.calls[this.nextCall];
       const random = makeRandom(hash(this.seed, call.atMs, this.nextCall));
-      if (!s.finished) for (const event of call.events) this.apply(event, random);
+      if (!s.finished) for (const event of call.events) this.apply(event, random, call.id);
       this.nextCall++;
     }
     s.world = s.world.filter((w) => w.until > s.tick);
@@ -236,7 +240,7 @@ export class RaceSim {
       if (!victim) continue;
       prop.hitAt = s.tick;
       const effect = prop.category === "food" ? "eat" : prop.category === "vehicle" ? "ride" : prop.category === "creature" ? "chasedBy" : "tripOver";
-      this.apply({ effect, who: victim.id, thing: prop.thing, size: prop.size }, makeRandom(hash(this.seed, prop.id, s.tick)));
+      this.apply({ effect, who: victim.id, thing: prop.thing, size: prop.size }, makeRandom(hash(this.seed, prop.id, s.tick)), prop.call);
     }
     s.props = s.props.filter((p) => (p.hitAt === null ? p.x > average - 260 : p.hitAt + seconds(0.4) > s.tick));
 
@@ -290,7 +294,7 @@ export class RaceSim {
     return r && r.finishedAt === null ? [r] : [];
   }
 
-  private apply(event: GameEvent, random: () => number): void {
+  private apply(event: GameEvent, random: () => number, call: string): void {
     const s = this.state;
     const { effect, thing, size } = event;
     if (isWorld(effect)) {
@@ -308,32 +312,32 @@ export class RaceSim {
         const unlucky = all[Math.floor(random() * all.length)];
         if (unlucky) this.applySelf("zap", unlucky, random);
       }
-      s.moments.push({ tick: s.tick, type: effect });
+      s.moments.push({ tick: s.tick, type: effect, call });
       return;
     }
     const pick = (target: number | undefined) => this.resolve(target).filter((r) => !event.except?.includes(r.id));
     if (effect === "spawn") {
       if (!thing) return;
       const near = pick(event.who)[0];
-      if (near) this.spawn(thing, size, near);
-      s.moments.push({ tick: s.tick, type: "spawn", who: near?.id, thing });
+      if (near) this.spawn(thing, size, near, call);
+      s.moments.push({ tick: s.tick, type: "spawn", who: near?.id, thing, call });
       return;
     }
     const targets = pick(event.who);
     for (const r of targets) {
       const others = event.other === undefined ? [] : pick(event.other).filter((o) => o !== r);
       if (event.other !== undefined && others.length === 0) continue;
-      s.moments.push({ tick: s.tick, type: effect, who: r.id, other: others[0]?.id, thing });
+      s.moments.push({ tick: s.tick, type: effect, who: r.id, other: others[0]?.id, thing, call });
       if (others.length > 0) for (const o of others) this.applyPair(event, r, o);
       else if (thing !== undefined) this.applyThing(event, r);
       else this.applySelf(effect, r, random);
     }
   }
 
-  private spawn(thing: string, size: GameEvent["size"], near: RacerState): void {
+  private spawn(thing: string, size: GameEvent["size"], near: RacerState, call: string): void {
     const x = Math.min(near.x + 70, TRACK_LENGTH - 25);
     this.state.props.push({
-      id: this.nextPropId++, thing, category: THINGS.get(thing) ?? "object", size, x, lane: near.id, from: this.state.tick, hitAt: null,
+      id: this.nextPropId++, thing, category: THINGS.get(thing) ?? "object", size, x, lane: near.id, from: this.state.tick, hitAt: null, call,
     });
   }
 
