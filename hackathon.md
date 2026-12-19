@@ -1,11 +1,11 @@
 # Hackathon log
 
-- **Project:** Called It
+- **Project:** Vroom
 - **Event:** Build Break
 - **What it does:** A silly cartoon race where whatever the commentator says into their microphone happens on every screen watching.
-- **Live app:** https://perceptive-jay-149.convex.site
+- **Live app:** https://playvroom.pages.dev
 - **Repo:** none
-- **Frontend:** Convex static hosting
+- **Frontend:** Cloudflare Pages, with the same build on Convex static hosting at https://perceptive-jay-149.convex.site
 - **Convex deployment:** https://perceptive-jay-149.convex.cloud
 - **Components:** @convex-dev/static-hosting, @convex-dev/rate-limiter, @convex-dev/presence
 - **Partner stack:** convex, treg, assemblyai
@@ -13,7 +13,7 @@
 - **Auth:** none
 - **AI models:** AssemblyAI universal-3-6-pro (speech to text), AssemblyAI text to speech with the aai-brayden voice, FLUX Schnell through Treg (pictures)
 - **Started:** 2026-12-18T17:00:44Z
-- **Last updated:** 2026-12-19T18:38:44Z
+- **Last updated:** 2026-12-19T19:27:23Z
 
 ## Partner evidence
 
@@ -94,3 +94,12 @@ screen leaves the podium at the same moment, and somebody sharing the replay
 holds it for everyone (`convex/rooms.ts`). A splash shows what the game is
 while it loads (`index.html`), and the museum marks the things you named first
 (`convex/things.ts`). Redeployed and checked live on two screens.
+
+### 2026-12-19 - baba839
+Renamed the game Vroom: the logo, the splash, the page title, the link preview
+and the README (`src/ui/bits.tsx`, `index.html`, `README.md`). The website now
+lives on Cloudflare Pages at the live URL above, and the backend stays on Convex
+(`package.json` deploy script, `vite.config.ts` for the link preview picture).
+New README and link preview pictures were taken from the live site. Checked live
+on two screens: a typed call showed on the second screen in about 0.6 s, and a
+spoken "Moose slips on a banana" landed on both.
