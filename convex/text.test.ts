@@ -1,8 +1,25 @@
 import { expect, test } from "vitest";
 import { RACERS } from "../shared/cast";
 import { HOUSE_LINES } from "../shared/house";
+import { casterName as nameInBrowser } from "../shared/names";
 import { THINGS } from "../shared/things";
-import { cleanText } from "./text";
+import { casterName, cleanText } from "./text";
+
+test("a browser works out its own caster name, and it is the one the server always gave it", () => {
+  // Names already on the museum wall and in replays came from these exact ids before the browser knew how.
+  const before = {
+    "anna-secret-browser-id": "Thunder Kettle",
+    "ben-secret-browser-id": "Panicky Otter",
+    "0f8fad5b-d9cb-469f-a165-70867728950e": "Booming Pickle",
+    "7c9e6679-7425-40de-944b-e07fc1f90ae7": "Thunder Otter",
+    "made-up-browser-7": "Thunder Mango",
+    "rush-42": "Dramatic Kettle",
+  };
+  for (const [id, name] of Object.entries(before)) {
+    expect(casterName(id)).toBe(name);
+    expect(nameInBrowser(id)).toBe(name);
+  }
+});
 
 test("the swear filter never stars out a racer, a thing from the list or a house line", () => {
   const innocent = [

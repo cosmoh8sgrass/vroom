@@ -20,6 +20,12 @@ const MAX_LATE_MS = 2500;
 /** Two phones in one room hear the same words, each at its own moment. */
 const SAME_WORDS_MS = 3000;
 export const RACE_OVER_MS = (MAX_TICK / TICKS_PER_SECOND) * 1000;
+/** From the finish to the next race, unless somebody presses Next race sooner. The podium goes up 0 to 2 s after the finish. */
+export const PODIUM_MS = 12_000;
+/** Copying the replay link or saving a voice keeps the podium up at least this much longer, on every screen. */
+export const HOLD_MS = 8000;
+/** However much sharing goes on, the next race comes by this long after the finish. */
+export const LONGEST_PODIUM_MS = 40_000;
 const CODE_LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
 
 export const casterIdOk = (id: string) => /^[a-z0-9-]{16,64}$/.test(id);
@@ -47,6 +53,10 @@ const sameEvents = (a: Event[], b: Event[]) =>
   JSON.stringify(a.map((e) => [e.effect, e.who, e.other, e.thing, e.size, e.except])) ===
   JSON.stringify(b.map((e) => [e.effect, e.who, e.other, e.thing, e.size, e.except]));
 
+/** When every screen moves on to the next race by itself. Null until there is a result. */
+const podiumUntil = (race: Doc<"races">): number | null =>
+  race.result ? Math.max(race.startsAt + race.result.endMs + PODIUM_MS, race.hold?.until ?? 0) : null;
+
 /** What a browser needs to draw a race. Caster ids stay on the server. */
 export async function raceView(ctx: QueryCtx, race: Doc<"races">) {
   const calls = await raceCalls(ctx, race._id);
@@ -59,6 +69,7 @@ export async function raceView(ctx: QueryCtx, race: Doc<"races">) {
     seed: race.seed,
     startsAt: race.startsAt,
     result: race.result ?? null,
+    podiumUntil: podiumUntil(race),
     recapText: race.recapText ?? null,
     recapUrl: race.recapId ? await ctx.storage.getUrl(race.recapId) : null,
     calls: calls.map((c) => ({
@@ -119,15 +130,41 @@ export const wake = mutation({
   },
 });
 
-/** Any browser in the room may ask for the next race. Only the first one counts. */
+/**
+ * Any browser in the room may ask for the next race. Only the first one counts. A browser that pressed
+ * Next race says who it is, so the one sharing the race can still move on when it likes.
+ */
 export const nextRace = mutation({
-  args: { code: v.string(), after: v.number() },
-  handler: async (ctx, { code, after }) => {
+  args: { code: v.string(), after: v.number(), casterId: v.optional(v.string()) },
+  handler: async (ctx, { code, after, casterId }): Promise<"held" | null> => {
     const room = await ctx.db.query("rooms").withIndex("by_code", (q) => q.eq("code", code)).unique();
     if (!room || room.raceNumber !== after) return null;
     const race = room.raceId ? await ctx.db.get("races", room.raceId) : null;
     if (race && !race.result && Date.now() < race.startsAt + RACE_OVER_MS) return null;
+    // One screen moving on would take the replay link or the voice button away from another mid-share.
+    // A shared hold belongs to nobody, and no real id is empty.
+    const who = casterId !== undefined && casterIdOk(casterId) ? casterId : null;
+    if (race?.hold && Date.now() < race.hold.until && race.hold.by !== who) return "held";
     await startRace(ctx, room._id, after + 1);
+    return null;
+  },
+});
+
+/** Somebody on the podium is copying the replay link or saving their voice. */
+export const holdPodium = mutation({
+  args: { raceId: v.id("races"), casterId: v.string() },
+  handler: async (ctx, { raceId, casterId }) => {
+    const race = await ctx.db.get("races", raceId);
+    if (!race?.result || !casterIdOk(casterId)) return null;
+    const latest = race.startsAt + race.result.endMs + LONGEST_PODIUM_MS;
+    const held = race.hold && Date.now() < race.hold.until ? race.hold : null;
+    const until = Math.min(latest, Math.max(Date.now() + HOLD_MS, held?.until ?? 0));
+    if (until <= Date.now()) return null;
+    // Two people sharing at once: neither may cut the other short, so it belongs to nobody until it runs out.
+    const by = !held ? casterId : held.by === casterId ? casterId : "";
+    // Every write re-runs the track for every screen on it, so a hold that moves the end by less than this waits.
+    if (held && held.by === by && until - held.until < HOLD_MS - 5000) return null;
+    await ctx.db.patch("races", raceId, { hold: { until, by } });
     return null;
   },
 });

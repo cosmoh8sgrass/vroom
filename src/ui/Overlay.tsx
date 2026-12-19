@@ -1,13 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { RACERS } from "../../shared/cast";
 import { describe } from "../../shared/effects";
+import { casterName } from "../../shared/names";
 import { sound } from "../audio/sound";
+import { casterId } from "../lib/caster";
 import type { Caption, Snapshot } from "../race/show";
 import type { PictureView } from "../race/stickers";
 import { Called } from "./bits";
-import { clip, firstEver } from "./moments";
+import { clip, firstEver, type Verdict } from "./moments";
 
 const NOTHING: ReadonlySet<string> = new Set();
+/** Everyone else sees your calls under this name, so it is how you find yourself in a replay or the museum. */
+const ME = casterName(casterId);
 
 /** The words, as big as they were said, and what the race did about them. */
 export function CaptionBand({ caption, talking, pictures = [] }: { caption: Caption | null; talking: boolean; pictures?: readonly PictureView[] }) {
@@ -39,7 +43,7 @@ export function CaptionBand({ caption, talking, pictures = [] }: { caption: Capt
             <Called text={words} />
           </p>
           <p className="flex flex-wrap items-center justify-center gap-1.5 text-[13px] font-bold sm:text-sm short:hidden" style={{ animation: "pop-in 260ms 140ms both" }}>
-            <Chip tone={caption.by ? "bg-sun text-ink" : "bg-milk text-ink"}>{caption.by === null ? "House commentator" : caption.mine ? "Your call" : caption.by}</Chip>
+            <Chip tone={caption.by ? "bg-sun text-ink" : "bg-milk text-ink"}>{caption.by === null ? "House commentator" : caption.mine ? `Your call · ${ME}` : caption.by}</Chip>
             {fresh && (
               <span key={fresh.url ?? "drawing"} className="inline-flex" style={{ animation: "pop-in 260ms both" }}>
                 {fresh.url ? (
@@ -82,19 +86,17 @@ export function Countdown({ count }: { count: number | null }) {
   );
 }
 
-/** Somebody who said the winner would win before it happened. */
-export interface Caller { name: string; mine: boolean }
-
 /**
  * Who won, in words. The racers themselves stand on the canvas, so the words keep to where the
  * podium isn't: beside it on a wide screen, under it on a tall one. Both follow Stage.drawPodium.
  */
-export function Result({ snapshot, recap, caller, children }: { snapshot: Snapshot; recap: string | null; caller: Caller | null; children: ReactNode }) {
+export function Result({ snapshot, recap, caller, children }: { snapshot: Snapshot; recap: string | null; caller: Verdict | null; children: ReactNode }) {
   if (snapshot.phase !== "podium") return null;
   const winner = RACERS[snapshot.finishers[0] ?? 0];
+  const missed = caller?.missed ?? null;
   return (
     <>
-      {caller && <Stamp caller={caller} />}
+      {caller?.stamp && <Stamp caller={caller.stamp} />}
       <section
         className="absolute top-20 right-3 bottom-3 left-[calc(31%+min(44.8vw,38.7dvh)+24px)] z-30 flex max-w-[560px] flex-col overflow-y-auto short:top-14 tall:inset-x-2 tall:top-[calc(58.5%+min(2.6vw,1.45%)+6px)] tall:bottom-1 tall:max-w-none"
         style={{ animation: "pop-in 400ms 900ms both" }}
@@ -107,7 +109,10 @@ export function Result({ snapshot, recap, caller, children }: { snapshot: Snapsh
             <h2 className="font-display text-[clamp(34px,5.4vw,78px)] leading-[0.95] text-balance text-sun uppercase short:text-[clamp(28px,4.4vw,40px)] tall:text-[clamp(28px,8vw,58px)] tall:low:text-[clamp(20px,6vw,58px)]">
               {winner.name}<br className="tall:hidden" /> <span className="text-milk">wins it!</span>
             </h2>
-            {recap && <p className="max-w-[44ch] text-[clamp(15px,1.5vw,21px)] leading-snug text-cream short:text-sm tall:text-[clamp(14px,2.2vw,19px)] low:line-clamp-3 low:text-[13px]">{recap}</p>}
+            {missed && <Missed {...missed} />}
+            {recap && (
+              <p className={`max-w-[44ch] text-[clamp(15px,1.5vw,21px)] leading-snug text-cream short:text-sm tall:text-[clamp(14px,2.2vw,19px)] low:text-[13px] ${missed ? "low:line-clamp-2" : "low:line-clamp-3"}`}>{recap}</p>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-3 md:gap-4 short:gap-2.5! tall:justify-center low:gap-2.5!">{children}</div>
         </div>
@@ -116,8 +121,20 @@ export function Result({ snapshot, recap, caller, children }: { snapshot: Snapsh
   );
 }
 
+const PLACES = ["1st", "2nd", "3rd", "4th", "5th", "6th"];
+
+/** The runner you backed, and how that went. */
+function Missed({ racer, place }: NonNullable<Verdict["missed"]>) {
+  const { name } = RACERS[racer];
+  return (
+    <p className="max-w-[44ch] text-[clamp(16px,1.7vw,23px)] leading-snug font-bold text-milk short:text-[15px] tall:text-[clamp(15px,2.4vw,20px)] low:text-[14px]">
+      You backed <span className="text-sun">{name}</span>. {name} came {place === RACERS.length - 1 ? "last" : PLACES[place]}.{place === 1 ? " So close!" : ""}
+    </p>
+  );
+}
+
 /** Slapped on the winner's step. Called It is the name of the game, so this is the moment it pays off. */
-function Stamp({ caller }: { caller: Caller }) {
+function Stamp({ caller }: { caller: NonNullable<Verdict["stamp"]> }) {
   useEffect(() => {
     const landed = setTimeout(() => { sound.play("bonk"); sound.play("cheer", { volume: 0.8 }); }, 1950);
     return () => clearTimeout(landed);

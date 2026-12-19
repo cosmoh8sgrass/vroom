@@ -10,9 +10,66 @@
     <meta property="og:title" content="Called It" />
     <meta property="og:description" content="Take the mic. Whatever you say happens in the race." />
     <meta property="og:type" content="website" />
+    <!--
+      The first screen, shown before the script and the display font arrive. It stands where the app's own
+      "Waking up the moose…" screen will, so the swap is hardly seen. System fonts only, so nothing has to
+      download before it shows.
+    -->
+    <style>
+      /* The middle row sits dead centre, as on the app's screen, unless the words below need more room. */
+      .boot {
+        position: fixed; inset: 0; display: grid; grid-template-rows: 1fr auto 1fr; justify-items: center;
+        margin: 0; overflow-y: auto; background: #ffc629; color: #1b1431; text-align: center;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      .boot-center { grid-row: 2; display: flex; flex-direction: column; align-items: center; gap: 24px; }
+      .boot-logo, .boot-say { font-family: "Arial Black", system-ui, sans-serif; font-weight: 900; }
+      .boot-logo {
+        display: inline-block; transform: rotate(-3deg); border-radius: 12px; padding: 6px 10px;
+        background: #ff4b2b; color: #fff8ea; font-size: 17px; line-height: 0.92;
+        box-shadow: 0 0 0 2.5px #1b1431, 0 0 0 5px #ffe9c7, 0 6px 0 2px rgb(27 20 49 / 0.28);
+      }
+      .boot-say { margin: 0; font-size: 20px; line-height: 28px; }
+      .boot-pitch {
+        grid-row: 3; align-self: end; box-sizing: border-box; width: 100%; max-width: 600px;
+        padding: 20px max(20px, env(safe-area-inset-right)) max(22px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+      }
+      .boot-pitch h1 { margin: 0 0 10px; font-size: 20px; line-height: 1.2; font-weight: 800; text-wrap: balance; }
+      .boot-pitch ul { margin: 0; padding: 0; list-style: none; font-size: 15px; line-height: 1.35; font-weight: 600; text-wrap: balance; }
+      .boot-pitch li + li { margin-top: 4px; }
+      @media (min-width: 640px) and (min-height: 481px) {
+        .boot-logo { padding: 8px 14px; font-size: 25px; }
+      }
+      @media (max-height: 600px) {
+        .boot-pitch { max-width: 720px; padding-top: 14px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+        .boot-pitch h1 { margin-bottom: 6px; font-size: 16px; }
+        .boot-pitch ul { font-size: 13px; }
+        .boot-pitch li + li { margin-top: 1px; }
+      }
+      @media (max-height: 300px) {
+        .boot-pitch { display: none; }
+      }
+    </style>
+    <noscript><style>.boot-waking { display: none; }</style></noscript>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="boot">
+        <div class="boot-center">
+          <span class="boot-logo">CALLED <span style="color: #ffc629">IT</span></span>
+          <p class="boot-say boot-waking" role="status">Waking up the moose…</p>
+          <noscript><p class="boot-say">The moose needs JavaScript to wake up.</p></noscript>
+        </div>
+        <div class="boot-pitch">
+          <h1>Whatever the commentator says happens, on every screen watching</h1>
+          <ul>
+            <li>Six runners. Say what happens, and it’s on the track about half a second later.</li>
+            <li>No mic? Press an idea, or type “Kevin falls asleep”.</li>
+            <li>Open it on two screens, or press Invite and scan the code.</li>
+          </ul>
+        </div>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

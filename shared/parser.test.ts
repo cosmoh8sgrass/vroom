@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { describe as label } from "./effects";
-import { parseCall } from "./parser";
+import { type GameEvent, describe as label } from "./effects";
+import { HOUSE_LINES } from "./house";
+import { parseCall, backsToWin } from "./parser";
 
 // Each line is something a person might shout, and what the race must do.
 const LINES: [said: string, happens: string[]][] = [
@@ -232,12 +233,153 @@ const LINES: [said: string, happens: string[]][] = [
   ["nobody move", ["Everyone stops dead"]],
   ["nobody moves a muscle!", ["Everyone stops dead"]],
   ["nobody moves faster than kevin", ["Kevin speeds up"]],
+  // Phone calls stay phone calls next to all the "calling it"
+  ["Kevin takes a call", ["Kevin takes a call"]],
+  ["call Kevin's mum", ["Kevin takes a call"]],
+  ["Kevin calls his mum", ["Kevin takes a call"]],
+  ["Kevin is calling it a day", ["Kevin drops back"]],
+  // A thing nobody drew yet keeps the verb that was understood
+  ["Kevin eats a nugget", ["Kevin gobbles a chicken nugget"]],
+  ["Pigeon eats breadcrumbs", ["Pigeon gobbles bread"]],
+  ["Kevin grows a mustache", ["Kevin puts on a moustache"]],
+  ["Kevin grabs a flag", ["Kevin grabs a checkered flag"]],
+  ["Kevin waves the chequered flag", ["Kevin grabs a checkered flag"]],
+  ["Kevin falls off the map", ["Kevin falls over"]],
+  ["Oh crumbs, Pigeon!", ["Pigeon panics"]],
+  ["Kevin eats his homework", ["Kevin gobbles a sandwich"]],
+  ["Kevin drinks his kombucha", ["Kevin gobbles a soda"]],
+  ["Kevin turns to gold", ["Kevin freezes solid"]],
+  // Places and speeds typed with digits
+  ["Kevin is in 1st place", ["Kevin goes for the lead"]],
+  ["Kevin is #1", ["Kevin goes for the lead"]],
+  ["Kevin is number 1", ["Kevin goes for the lead"]],
+  ["Kevin comes 1st", ["Kevin goes for the lead"]],
+  ["Kevin will finish 1st", ["Kevin goes for the lead"]],
+  ["Grandma is in 2nd", ["Grandma speeds up"]],
+  ["Kevin is 3rd", ["Kevin speeds up"]],
+  ["Kevin is in 6th place", ["Kevin drops back"]],
+  ["Kevin is in fifth place", ["Kevin drops back"]],
+  ["Kevin drops to 4th", ["Kevin drops back"]],
+  ["Grandma comes sixth", ["Grandma drops back"]],
+  // An ordinal that isn't somebody's place
+  ["Kevin overtakes the fourth runner", ["Kevin goes for the lead"]],
+  ["Kevin is going 100 miles per hour", ["Kevin speeds up"]],
+  ["Kevin is going a hundred miles an hour", ["Kevin speeds up"]],
+  ["Kevin goes at 50 km/h", ["Kevin speeds up"]],
+  ["Toast hits 100mph", ["Toast speeds up"]],
+  // Typos, and runners described instead of named
+  ["Kevn trips", ["Kevin falls over"]],
+  ["Kvin trips", ["Kevin falls over"]],
+  ["Kevi trips", ["Kevin falls over"]],
+  ["Crba trips", ["Crab falls over"]],
+  ["Crabb trips", ["Crab falls over"]],
+  ["Moosr trips", ["Moose falls over"]],
+  ["Toat trips", ["Toast falls over"]],
+  ["Tosat trips", ["Toast falls over"]],
+  ["Toastt trips", ["Toast falls over"]],
+  ["the guy falls over", ["Kevin falls over"]],
+  ["the man in the suit falls over", ["Kevin falls over"]],
+  ["the dude trips", ["Kevin falls over"]],
+  ["the lady falls asleep", ["Grandma falls asleep"]],
+  ["the woman falls asleep", ["Grandma falls asleep"]],
+  ["the guy in front trips", ["The leader falls over"]],
+  ["the guy at the back falls asleep", ["Last place falls asleep"]],
+  // Weather in other words
+  ["snowstorm", ["It snows"]],
+  ["a snowstorm hits", ["It snows"]],
+  ["hailstorm", ["It snows"]],
+  ["rainstorm", ["A storm rolls in"]],
+  ["sandstorm!", ["A storm rolls in"]],
+  ["slo mo", ["Slow motion"]],
+  ["slo-mo", ["Slow motion"]],
+  ["zero g", ["Gravity is off"]],
+  ["moon gravity", ["Gravity is off"]],
+  ["cloudy", ["Fog rolls in"]],
+  ["it's overcast", ["Fog rolls in"]],
+  ["it's scorching", ["The sky clears"]],
+  ["it's roasting", ["The sky clears"]],
+  ["it is hot", ["The sky clears"]],
+  ["it's a beautiful day", ["The sky clears"]],
 ];
 
 describe("commentary becomes events", () => {
   test.each(LINES)("%s", (said, happens) => {
     expect(parseCall(said).events.map(label)).toEqual(happens);
   });
+});
+
+// The CALLED IT! stamp needs the backed runner to go for the lead, the same as "Kevin wins".
+const BACKING: [said: string, runner: string][] = [
+  ["Calling it, Kevin", "Kevin"], ["Calling it now: Kevin", "Kevin"], ["Called it, Grandma", "Grandma"], ["Grandma. Calling it.", "Grandma"],
+  ["Kevin, I'm calling it!", "Kevin"], ["I'm calling it for the pigeon", "Pigeon"], ["Calling it: Kevin wins", "Kevin"], ["I'm calling it, Crab takes it", "Crab"],
+  ["I'm calling Grandma for the win", "Grandma"], ["I call Kevin", "Kevin"], ["I'm calling Moose to win this", "Moose"],
+  ["my bet's on Kevin", "Kevin"], ["I bet on Kevin", "Kevin"], ["I'll bet on Grandma", "Grandma"], ["my pick: Kevin", "Kevin"], ["I pick Kevin", "Kevin"],
+  ["Kevin is my pick", "Kevin"], ["Toast's my bet", "Toast"], ["I predict Kevin wins", "Kevin"], ["I predict Kevin", "Kevin"], ["my prediction is the crab", "Crab"],
+  ["Kevin takes it!", "Kevin"], ["Kevin FTW", "Kevin"], ["I'm betting on Kevin", "Kevin"],
+  ["I'm going with Kevin", "Kevin"], ["I choose the crab", "Crab"], ["I vote for Grandma", "Grandma"],
+];
+
+describe("backing a runner", () => {
+  test.each(BACKING)("%s", (said, runner) => {
+    expect(parseCall(said)).toEqual(parseCall(`${runner} wins`));
+  });
+
+  test("on its own, 'called it!' backs nobody and calls nobody", () => {
+    expect(parseCall("Called it!").events).toEqual([]);
+    expect(parseCall("I'm calling it now", { lastRacer: 5 }).events).toEqual([]);
+  });
+
+  test("knows a bet from making it happen", () => {
+    for (const said of ["Kevin wins", "Kevin is going to win this", "Calling it: Kevin", "I'm going with Kevin", "my money's on the moose"]) expect(backsToWin(said), said).toBe(true);
+    for (const said of ["Kevin takes the lead", "Kevin, pick up the pace and take the lead!", "Kevin takes the lead, you bet", "Kevin overtakes everyone, call it a comeback", "Kevin won't win"]) {
+      expect(backsToWin(said), said).toBe(false);
+    }
+  });
+
+  test("a word that isn't a runner is not backed", () => {
+    expect(parseCall("I'm calling it quits").events.map((e) => e.effect)).not.toContain("lead");
+    expect(parseCall("I bet on rain").events.map((e) => e.effect)).not.toContain("lead");
+  });
+});
+
+// Old races are replayed by parsing the house lines again, so they must never change.
+const HOUSE_EVENTS: Record<string, GameEvent[]> = {
+  "moose-banana": [{ effect: "tripOver", who: 0, thing: "banana" }],
+  "moose-nap": [{ effect: "sleep", who: 0 }],
+  "moose-jetpack": [{ effect: "ride", who: 0, thing: "jetpack" }],
+  "moose-giant": [{ effect: "giant", who: 0 }],
+  "moose-love": [{ effect: "love", who: 0, thing: "traffic cone" }],
+  "grandma-tractor": [{ effect: "ride", who: 1, thing: "tractor" }],
+  "grandma-tea": [{ effect: "eat", who: 1, thing: "cup of tea" }],
+  "grandma-kevin": [{ effect: "kick", who: 1, other: 5 }],
+  "grandma-trombone": [{ effect: "hold", who: 1, thing: "trombone" }],
+  "grandma-asleep": [{ effect: "sleep", who: 1 }],
+  "toast-fire": [{ effect: "fire", who: 2 }],
+  "toast-toaster": [{ effect: "become", who: 2, thing: "toaster" }],
+  "toast-wind": [{ effect: "boost", who: 2 }],
+  "toast-confused": [{ effect: "dizzy", who: 2 }],
+  "toast-explodes": [{ effect: "explode", who: 2 }],
+  "pigeon-aliens": [{ effect: "ufo", who: 3 }],
+  "pigeon-croissant": [{ effect: "eat", who: 3, thing: "croissant" }],
+  "pigeon-flies": [{ effect: "fly", who: 3 }],
+  "pigeon-selfie": [{ effect: "phone", who: 3 }],
+  "pigeon-crab": [{ effect: "swap", who: 3, other: 4 }],
+  "crab-wrong": [{ effect: "backwards", who: 4 }],
+  "crab-shark": [{ effect: "chasedBy", who: 4, thing: "shark" }],
+  "crab-dances": [{ effect: "dance", who: 4 }],
+  "crab-tiny": [{ effect: "tiny", who: 4 }],
+  "crab-skateboard": [{ effect: "ride", who: 4, thing: "skateboard" }],
+  "kevin-fridge": [{ effect: "drop", who: 5, thing: "fridge" }],
+  "kevin-call": [{ effect: "phone", who: 5 }],
+  "kevin-parking": [{ effect: "angry", who: 5 }],
+  "kevin-lead": [{ effect: "lead", who: 5 }],
+  "kevin-coffee": [{ effect: "eat", who: 5, thing: "espresso" }],
+  "kevin-hole": [{ effect: "hole", who: 5 }],
+};
+
+test("every house line still does exactly what it did in old races", () => {
+  expect(HOUSE_LINES.map((l) => l.key).sort()).toEqual(Object.keys(HOUSE_EVENTS).sort());
+  for (const line of HOUSE_LINES) expect(parseCall(line.text), line.text).toEqual({ events: HOUSE_EVENTS[line.key], improvised: false });
 });
 
 test("a pronoun at the start of a call means the racer from the last call", () => {

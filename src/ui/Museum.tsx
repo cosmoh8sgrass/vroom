@@ -3,19 +3,23 @@ import type { FunctionReturnType } from "convex/server";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { RACERS } from "../../shared/cast";
+import { casterName } from "../../shared/names";
+import { casterId } from "../lib/caster";
 import { EMOJI } from "../race/emoji";
 import { BODIES } from "../race/racers";
 import { Pen } from "../race/rig";
 import { Link, Logo } from "./bits";
 import { backToTrack } from "./trail";
 
+/** Names are worked out from the browser's id, so this is the name on everything this browser called. */
+const ME = casterName(casterId);
 const FACTS = [["races", "Races"], ["wins", "Wins"], ["falls", "Falls"], ["naps", "Naps"], ["abductions", "Abductions"], ["thingsEaten", "Things eaten"]] as const;
 
 export function Museum() {
   const convex = useConvex();
   const [data, setData] = useState<FunctionReturnType<typeof api.things.museum>>();
   // Fetched once. Live, it would send the whole wall again for every call anyone makes anywhere.
-  useEffect(() => { void convex.query(api.things.museum, {}).then(setData); }, [convex]);
+  useEffect(() => { void convex.query(api.things.museum, { casterId }).then(setData); }, [convex]);
   const [back] = useState(backToTrack);
   return (
     <main className="min-h-full bg-plum pb-20">
@@ -26,7 +30,7 @@ export function Museum() {
       <div className="mx-auto flex max-w-6xl flex-col gap-14 px-5 pt-10">
         <section className="flex flex-col gap-6">
           <h1 className="font-display text-[clamp(30px,5vw,56px)] leading-[1.02] text-balance">The museum of things people called</h1>
-          <p className="max-w-[62ch] text-lg text-cream/90">Say something nobody has said before and it gets drawn on the spot, then stays here with your caster name on it.</p>
+          <p className="max-w-[62ch] text-lg text-cream/90">Say something nobody has said before and it gets drawn on the spot, then stays here with your caster name on it. Yours is <span className="font-bold text-sun">{ME}</span>.</p>
           {data === undefined ? <p role="status">Opening the doors…</p> : data.things.length === 0 ? (
             <p className="font-display text-xl text-sun">Nothing yet. The first thing you call goes on this wall.</p>
           ) : (
@@ -37,7 +41,7 @@ export function Museum() {
                     {t.url ? <img src={t.url} alt={t.word} loading="lazy" className="size-full object-contain" /> : <StandIn word={t.word} />}
                   </div>
                   <p className="mt-1 font-display text-[17px] leading-tight text-milk capitalize">{t.word}</p>
-                  <p className="-mt-1 text-sm leading-snug text-cream/80">First called by {t.firstCaster}{t.count > 1 ? `, ${t.count} times since` : ""}</p>
+                  <p className="-mt-1 text-sm leading-snug text-cream/80">First called by {t.firstCaster}{t.mine && <span className="font-bold text-sun"> (that's you!)</span>}{t.count > 1 ? `, ${t.count} times since` : ""}</p>
                 </li>
               ))}
             </ul>

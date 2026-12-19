@@ -29,7 +29,9 @@ const KEVIN = 5;
 /** Words speech recognition writes for a name, safe to swap wherever they appear. */
 const MISHEARD: [RegExp, string][] = [
   [/\b(?:moss|muse|mose|moses|moosse|mosse|moosee|mooze|moussa)\b/g, "moose"],
-  [/\b(?:gran[dt]? ?(?:ma|mar|maw|mama|mother|pa|dad|father)|grammar|grampa|gramps|grannie|nanna|nonna|the (?:little )?old (?:lady|woman))\b/g, "grandma"],
+  [/\b(?:gran[dt]? ?(?:ma|mar|maw|mama|mother|pa|dad|father)|grammar|grampa|gramps|grannie|nanna|nonna|the (?:(?:little )?old )?(?:lady|woman))\b/g, "grandma"],
+  // Kevin is the only man in the race, and he dresses for the office. "The guy in front" is still whoever leads.
+  [/\bthe (?:guy|man|dude|bloke|fella|businessman|office guy)(?: (?:in|with) (?:a|the|his) (?:suit|tie|briefcase))?\b(?! (?:who(?:'s| is)? |that(?:'s| is)? |is )?(?:winning|leading|wins|losing|first|second|third|last|behind|(?:in|at) (?:the )?(?:lead|front|first|second|third|last|back)))/g, "kevin"],
   [/\b(?:tost|taost|toats)\b/g, "toast"],
   [/\b(?:pigin|pijin|piggin|the bird|that bird|birdie)\b/g, "pigeon"],
   [/\b(?:krabs?|crabbie|mr crabs)\b/g, "crab"],
@@ -55,6 +57,7 @@ const SPOKEN_THINGS = new Map<string, string>(
     ["goose", "geese"], ["energy drink", "red bull"], ["macaroni", "mac n cheese"], ["horse and cart", "horse n cart"], ["sports car", "ferrari,lamborghini,porsche,tesla"],
     ["hamburger", "mcdonald,mcdonalds,big mac"], ["soda", "coke,cola,pepsi"], ["shopping cart", "shopping trolley"], ["go kart", "go cart"], ["wolf", "wolves"], ["meteor", "meteorite,comet"],
     ["chili pepper", "chilli,hot pepper"], ["yo-yo", "yo yo"], ["flower", "flowers"], ["treasure chest", "treasure"], ["lego brick", "lego"], ["coin", "money"], ["toilet", "loo"],
+    ["moustache", "mustache"], ["fake moustache", "fake mustache"], ["chicken nugget", "nugget"], ["checkered flag", "flag,chequered flag"], ["bread", "crumb,breadcrumb"],
   ] as const).flatMap(([thing, said]) => said.split(",").map((word): [string, string] => [word, thing])),
 );
 /** "icecream", "jet pack" and "skate board" all find their picture. */
@@ -68,7 +71,11 @@ const PLAINLY: [RegExp, string][] = [
   [/\bi bet (?:you )?(?:the )?(\w+) (?:takes?|wins?|gets?) (?:it|this|the race|this one)\b/g, "$1 wins"],
   [/\b(?:i'm|im|i am) (?:backing|betting on|rooting for) (?:the )?(\w+)/g, "$1 wins"],
   [/\bmy (?:pick|bet|money) is (?:on )?(?:the )?(\w+)/g, "$1 wins"],
-  [/\bu+h+ o+h+\b/g, "no"],
+  [/\bcall(?:s|ed|ing)? it (?:a day|quits)\b/g, "gives up"],
+  // Only as somebody's place: "overtakes the fourth runner" is still overtaking.
+  [/\b(is|in|comes?(?: in)?|came(?: in)?|finish(?:es|ed)?|drops? to|dropped to|falls? to|fell to|down to) (?:the )?(?:fourth|fifth|sixth)(?: place)?\b|\b(?:fourth|fifth|sixth) place\b/g, "$1 at the back"],
+  [/\b(?:(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|and) )*(?:\d+ ?)?(?:mph|kph|kmph|kmh|km h|(?:miles?|kilomet(?:er|re)s?|kms?) (?:an|a|per) hour)\b/g, "fast"],
+  [/\bu+h+ o+h+\b|\boh crumbs\b/g, "no"],
   [/\b(?:u+m+|u+h+|e+r+m*|h+m+|a+h+|oo*h+|wow|haha\w*|lol|you know|i mean|ladies and gentlemen|boys and girls|out of (?:nowhere|the blue)|i (?:can't|cannot|cant) believe(?: it)?)\b/g, " "],
   [/\b(?:really|very|absolutely|totally|completely|suddenly|just|literally|actually|basically|kind of|sort of|kinda|sorta|quite|extremely|incredibly|immediately|finally|definitely|somehow|unexpectedly|randomly|accidentally|secretly|now|again|instantly|please)\b/g, " "],
   [/(\b(?:is|are|was|gets?|getting|goes|'s)) (?:so|too|all)(?= )/g, "$1"],
@@ -114,6 +121,36 @@ const PLAINLY: [RegExp, string][] = [
   [/(?<=[a-z](?:'s)? )(is|are|was) toast\b/g, "$1 done for"],
   [/\bt rex\b/g, "t-rex"],
 ];
+
+// Predictions in the game's own words. They run once names are tidied up, and
+// only for a runner, so "calling it quits" or "I bet on rain" back nobody.
+const BACKED = "(?:the )?([a-z]+)";
+const ENDS = "(?=\\s*(?:[.,;:!?]|$))";
+const WIN_TAIL = "(?:for the win|to win(?: it| this(?: one)?| the race)?|ftw)";
+const TO_WIN = `(?: ${WIN_TAIL})?`;
+const SAYS_I = "(?:i'm|im|i am|i'll|ill|i will|i'd|i)";
+const CALLING_IT = "call(?:ing|ed)? it";
+const BACKING: [RegExp, "backs" | "drop"][] = [
+  [new RegExp(`\\b(?:${SAYS_I} )?${CALLING_IT}(?: right| here)?\\s*[,.:;!?-]*\\s*(?:for |it's |its |it is )?${BACKED}${TO_WIN}${ENDS}`, "g"), "backs"],
+  [new RegExp(`\\b([a-z]+)\\s*[,.:;!?-]*\\s*(?:${SAYS_I} )?${CALLING_IT}${ENDS}`, "g"), "backs"],
+  [new RegExp(`\\b${SAYS_I} call(?:ing)? ${BACKED}${TO_WIN}${ENDS}`, "g"), "backs"],
+  [new RegExp(`\\bcall(?:ing)? ${BACKED} ${WIN_TAIL}`, "g"), "backs"],
+  [new RegExp(`\\b${SAYS_I} (?:bet(?:ting)?(?: on)?|pick(?:ing)?|predict(?:ing)?) ${BACKED}${TO_WIN}${ENDS}`, "g"), "backs"],
+  [new RegExp(`\\bmy (?:bet|pick|prediction)(?:'s| is)?\\s*:?\\s*(?:on |for )?${BACKED}${TO_WIN}${ENDS}`, "g"), "backs"],
+  [new RegExp(`\\b([a-z]+)(?:'s| is) my (?:bet|pick|prediction)${TO_WIN}${ENDS}`, "g"), "backs"],
+  [new RegExp(`\\b${SAYS_I} (?:going with|go with|choose|choosing|vote for|voting for) ${BACKED}${TO_WIN}${ENDS}`, "g"), "backs"],
+  // "Calling it!" with nobody named is excitement, not somebody taking a phone call.
+  [new RegExp(`(?:^|(?<=[.,;:!?] ?))(?:${SAYS_I} )?${CALLING_IT}\\b[\\s,.:;!?-]*`, "g"), "drop"],
+  // Last, so "I'm calling it, Crab takes it" has lost its lead-in by now.
+  [new RegExp(`(?:^|(?<=[.,;:!?] ?))${BACKED} (?:takes it|ftw)${ENDS}`, "g"), "backs"],
+];
+
+function backing(text: string): string {
+  for (const [re, does] of BACKING) {
+    text = text.replace(re, (all: string, word?: string) => (does === "drop" ? "" : word !== undefined && racerCalled(word) !== undefined ? `${word} wins` : all));
+  }
+  return text.replace(/\s+/g, " ").trim();
+}
 
 // Entities become single private-use characters, so the verb patterns below
 // can say "entity here" without caring what it was.
@@ -200,7 +237,7 @@ const DONE_TO = new Set<EffectId>(["ufo", "explode", "freeze", "zap", "clone", "
 const ROUGHLY: [EffectId, RegExp][] = [
   ["lead", /\b(?:cheat(?:s|ed|ing)?|hack(?:s|ed|ing)?|first)\b/g],
   ["teleport", /\b(?:nowhere|gone|missing)\b/g],
-  ["boost", /^(?:go|run|move|hurry|quick|come on|let's go|get up|wake up|faster|give it)\b|\b(?:runs?|running|ran|rac(?:es?|ing)|go(?: go)*$|going strong|keeps? going|here comes?|there goes|you (?:can|got)|on the (?:outside|inside|move)|coming (?:through|in|up)|cuts through|is coming|gets? up|got up|second place|third place|hurries|rush(?:es|ing)?|awake|wakes? up|short ?cut)\b/g],
+  ["boost", /^(?:go|run|move|hurry|quick|come on|let's go|get up|wake up|faster|give it)\b|\b(?:runs?|running|ran|rac(?:es?|ing)|go(?: go)*$|going strong|keeps? going|here comes?|there goes|you (?:can|got)|on the (?:outside|inside|move)|coming (?:through|in|up)|cuts through|is coming|gets? up|got up|(?<!\ba )(?:second|third)(?: place)?|hurries|rush(?:es|ing)?|awake|wakes? up|short ?cut)\b/g],
   ["cry", /\b(?:worst|terrible|awful|bad|rubbish|sucks?|fired|poor|unlucky|broke|soggy|disappointed|jealous|boring|bored|ugly|baby|no friends)\b/g],
   ["celebrate", /\b(?:hi|hello|hey|promoted|best|awesome|amazing|cool|great|brilliant|cute|beautiful|handsome|favou?rite|legend|hero|good|nice|like|love|fantastic|incredible|perfect|excellent|well done|congrat\w*|birthday|smil\w*|excited|proud|hooray|yay|rooting for|choose|vote for|team|rich|famous)\b/g],
   ["dizzy", /\b(?:stupid|dumb|silly|idiot|weird|strange|crazy|sideways|all over the place|zig.?zag\w*|where)\b/g],
@@ -226,8 +263,8 @@ const DOING: [RegExp, "ride" | "hold" | "wear", string][] = [
 /** Scenery with its own subject, so it can't be mistaken for something a racer does. */
 const SCENES: [EffectId, RegExp][] = [
   ["clear", /\b(?:(?:stops?|stopped) (?:raining|snowing|the (?:rain|snow|storm))|no (?:more )?(?:rain|snow|storms?|fog|wind|lightning|thunder)\b|(?:rain|snow|storm|fog)(?:ing)? (?:stops|ends|clears|passes)|sky clears|back to normal|(?:turn|switch)(?:s|es|ed)? on the lights|lights (?:are |come |go )?(?:back )?on|sun (?:comes? (?:out|up)|is (?:out|shining)|shines|rises))\b/g],
-  ["lowgravity", /\b(?:(?:low|no|zero|anti|less|without) ?-?gravity|gravity (?:turns? off|is off|off|stops?|fails?|disappears?|is gone|switches off|(?:is |was |gets )?(?:turned|switched) off)|(?:turn|switch)(?:s|es|ed)? (?:off )?(?:the )?gravity(?: off)?|on the moon|weightless)\b/g],
-  ["slowmo", /\b(?:slow.?mo(?:tion)?|in slow motion|time (?:slows?(?: down)?|stops?|freezes?|stands still)|(?:stops?|slow|freeze) (?:down )?time|bullet time)\b/g],
+  ["lowgravity", /\b(?:(?:low|no|zero|anti|less|without|moon) ?-?gravity|zero g|gravity (?:turns? off|is off|off|stops?|fails?|disappears?|is gone|switches off|(?:is |was |gets )?(?:turned|switched) off)|(?:turn|switch)(?:s|es|ed)? (?:off )?(?:the )?gravity(?: off)?|on the moon|weightless)\b/g],
+  ["slowmo", /\b(?:slow?.?mo(?:tion)?|in slow motion|time (?:slows?(?: down)?|stops?|freezes?|stands still)|(?:stops?|slow|freeze) (?:down )?time|bullet time)\b/g],
   ["lava", /\b(?:(?:the )?(?:floor|ground|track|road) (?:is|turns? (?:in)?to|becomes?) (?:hot |made of )?(?:lava|fire)|(?:floor|ground|track|road) is on fire|lava|molten)\b/g],
   ["snow", /\b(?:(?:track|floor|ground|road|everything) (?:is |turns? |becomes? |freezes? |gets )?(?:\w+ ){0,2}(?:ice|icy|frozen|freezes|over|slippery|slippy)|it(?:'s|s| is| gets) (?:freezing|cold|chilly|christmas|slippery|slippy)|oil (?:spill|slick)|oil on the (?:track|road|floor|ground))\b/g],
   ["earthquake", /\b(?:earth ?quakes?|quake|(?:the )?(?:ground|track|road|earth|floor) (?:shakes?|is shaking|starts? shaking|trembles?|opens? up|opens?|splits?|cracks?|breaks?|collapses?|falls apart|explodes?|crumbles?|disappears?)|stampede|avalanche|tremors?)\b/g],
@@ -235,16 +272,16 @@ const SCENES: [EffectId, RegExp][] = [
   ["night", /\b(?:(?:turn|switch)(?:s|es|ed)? (?:off )?(?:the |all the )?lights(?: off| out)?|lights? (?:go |goes |went |are |is )?(?:out|off)|sun (?:goes down|sets|goes out|disappears))\b/g],
 ];
 const WEATHER: [EffectId, RegExp][] = [
-  ["storm", /\b(?:thunder\w*|lightning|storms?(?! (?:off|ahead|past|into|out|away|through)\b)|hurricanes?|tornado(?:e?s)?|twister|cyclones?|typhoons?|tempest)\b/g],
-  ["snow", /\b(?:snow(?:s|ing|ed|y)?|blizzard|hail(?:s|ing)?|winter|ice(?: age)?|icy|christmas)\b/g],
+  ["storm", /\b(?:thunder\w*|lightning|(?<!(?:snow|hail) )(?:rain|sand|dust|wind)?storms?(?! (?:off|ahead|past|into|out|away|through)\b)|hurricanes?|tornado(?:e?s)?|twister|cyclones?|typhoons?|tempest)\b/g],
+  ["snow", /\b(?:(?:snow|hail) ?storms?|snow(?:s|ing|ed|y)?|blizzard|hail(?:s|ing)?|winter|ice(?: age)?|icy|christmas)\b/g],
   ["rain", /\b(?:rain(?:s|ing|ed|y)?|pour(?:s|ing) (?:down|with rain)|downpour|monsoon|wet|flood(?:s|ed|ing)?|drizzl\w*|bucketing down|umbrellas|tsunami|tidal wave)\b/g],
   ["night", /\b(?:night(?:time|fall)?|midnight|(?:gets?|goes|turns?|it's|is|getting|make it|all) dark|darkness|sunset|eclipse|blackout|power cut)\b/g],
   ["disco", /\b(?:disco|party time|it's a party|rave|nightclub|drops? the (?:beat|bass)|dj|dance ?floor|party|(?:play|turn up|start) (?:some |the )?music|music (?:starts|plays))\b/g],
   ["wind", /(?<!second )\b(?:tail ?wind|wind(?:s|y)?(?: picks up)?|gusts?|gale|breeze)\b/g],
-  ["fog", /\b(?:fog(?:gy)?|mist(?:y)?|smog|clouds? (?:roll|descend)\w*|can't see (?:a thing|anything))\b/g],
+  ["fog", /\b(?:fog(?:gy)?|mist(?:y)?|smog|cloudy|overcast|clouds? (?:roll|descend)\w*|can't see (?:a thing|anything))\b/g],
   ["confetti", /\b(?:confetti|fireworks|streamers)\b/g],
   ["earthquake", /\brumbl\w*\b/g],
-  ["clear", /\b(?:sun(?:ny|shine)?|(?:clear|blue) sk(?:y|ies)|daytime|daylight|sunrise|morning|heat ?wave|it's (?:hot|boiling))\b/g],
+  ["clear", /\b(?:sun(?:ny|shine)?|(?:clear|blue) sk(?:y|ies)|daytime|daylight|sunrise|morning|heat ?wave|it(?:'s|s| is| gets) (?:hot|boiling|scorching|roasting|baking|sweltering)|(?:it's|it is|what) an? (?:lovely|beautiful|nice|sunny|gorgeous|glorious) day)\b/g],
 ];
 
 const EVERYONE_WORDS = /\b(?:everyone(?: else)?|everybody(?: else)?|every single one|all of them|they all|them all|all the (?:racers|animals|runners|players)|all racers|all six|the (?:whole |entire )?(?:pack|field|lot|racers|runners|group|gang|others)|the whole race|(?:all|each) of (?:them|you)|nobody is safe|(?<=^|make )all(?= (?:fall|trip|jump|danc|stop|explod|fly|run|sleep|get))|everything(?= (?:explod|blows|catches|burns|is on fire|freezes))|the (?:whole )?(?:world|sun|planet|universe|stadium|moon)(?= (?:explod|blows|catches|burns|is on fire)))(?!\w)/g;
@@ -300,9 +337,12 @@ const GUESSABLE = RACERS.filter((r) => r.key === "kevin" || r.key === "pigeon" |
 
 function racerCalled(word: string): number | undefined {
   const known = ALIAS.get(word);
-  if (known !== undefined || word.length < 5) return known;
+  // Four letters only reaches Kevin with one letter missing: "kevn", "kvin".
+  if (known !== undefined || word.length < 4) return known;
   return GUESSABLE.find((r) => nearly(word, r.key) || nearly(word, `${r.key}s`))?.id;
 }
+
+const ORDINALS = ["", "first", "second", "third", "fourth", "fifth", "sixth"];
 
 function normalise(text: string): string {
   return text
@@ -310,9 +350,13 @@ function normalise(text: string): string {
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/&/g, " and ")
     .replace(/\bc'?mon\b/g, "come on")
+    // Before the # goes with the other symbols.
+    .replace(/# ?1\b/g, " number 1 ")
     .replace(/[^a-z0-9'.,;:!?\s-]/g, " ")
     .replace(/-+/g, " ")
     .replace(/([a-z])\1{2,}/g, "$1$1")
+    .replace(/\bnumber 1\b/g, "number one")
+    .replace(/\b([1-6])(?:st|nd|rd|th)\b/g, (_, n: string) => ORDINALS[Number(n)])
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -322,7 +366,7 @@ function understand(input: string): string {
   for (const [re, plain] of PLAINLY) text = text.replace(re, plain);
   text = text.replace(/\s+/g, " ").trim();
   for (const [re, name] of MISHEARD) text = text.replace(re, name);
-  return text.replace(SUBJECT, (all, lead: string, word: string, next: string) => (DOES.test(next) && !lookupThing([next]) ? lead + MISHEARD_SUBJECT[word] : all));
+  return backing(text.replace(SUBJECT, (all, lead: string, word: string, next: string) => (DOES.test(next) && !lookupThing([next]) ? lead + MISHEARD_SUBJECT[word] : all)));
 }
 
 const GROUP = "everyone|everybody|all of (?:them|you)|(?<=^|[,.;:!?] |make )all";
@@ -581,6 +625,15 @@ interface Subject {
   pending: number[];
   /** A thing that was doing something: "a shark appears and eats Kevin". */
   thing: Thing | null;
+}
+
+/**
+ * True when the words back somebody to win, which is what earns CALLED IT! on the podium.
+ * Every way of betting is put as "X wins" before this looks, so the stamp agrees with the race,
+ * and "Kevin takes the lead" (making it happen, not calling it) never counts.
+ */
+export function backsToWin(input: string): boolean {
+  return /\b(?:wins?|winning|winner|won)\b/.test(understand(input));
 }
 
 export function parseCall(input: string, context: { lastRacer?: number | null } = {}): ParseResult {
@@ -922,9 +975,13 @@ function parseRoughly({ text, entities }: Clause, pending: number[]): GameEvent[
 function alone(voice: Voice, who: number, toThem: boolean, said: string, rest: string): GameEvent | null {
   if (voice === "eat") {
     if (toThem && /swallow/.test(said)) return { effect: "hole", who };
-    if (!/eat|ate|munch|devour|gobbl|chew|snack/.test(said) || (!toThem && !/^(?: (?:something|everything|too much|a lot))?$/.test(rest))) return null;
+    const eats = /eat|ate|munch|devour|gobbl|chew|snack/.test(said);
     // Being eaten needs something to do the eating, and the shark is always hungry.
-    return toThem ? { effect: "eatenBy", who, thing: "shark" } : { effect: "eat", who, thing: "sandwich" };
+    if (toThem) return eats ? { effect: "eatenBy", who, thing: "shark" } : null;
+    // Food nobody has drawn yet is still eaten: a sandwich or a soda stands in for it. "Eats it" is left alone, as racers eat it when they crash.
+    if (/^ it\b/.test(rest)) return null;
+    if (/drink|drank|sip|chug|slurp/.test(said)) return { effect: "eat", who, thing: "soda" };
+    return eats ? { effect: "eat", who, thing: "sandwich" } : null;
   }
   if (toThem && /sav|help|rescue/.test(said)) return { effect: "boost", who };
   const meaning: Partial<Record<Voice, EffectId>> = toThem

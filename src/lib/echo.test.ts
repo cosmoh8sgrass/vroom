@@ -20,3 +20,20 @@ test.each([
 ])("%s, right after we said %s, names somebody else and is a call", (heard, line) => {
   expect(echoes(heard, [line])).toBe(false);
 });
+
+test("a piece of a long recap is still the recap", () => {
+  const recap = "Moose was flattened by a piano and Toast caught fire. An inquiry will follow.";
+  expect(echoes("and Toast caught fire", [recap], true)).toBe(true);
+  expect(echoes("and Toast caught fire", [recap])).toBe(false);
+  // Somebody else's runner, or a call that only shares a word or two, is still a call.
+  expect(echoes("and Kevin caught fire", [recap], true)).toBe(false);
+  expect(echoes("Toast explodes", [recap], true)).toBe(false);
+});
+
+test("a call that borrows words from two sentences of the recap is still a call", () => {
+  const recap = "Kevin tripped over a banana and fell flat, and still won! Moose and Toast caught fire. That is racing.";
+  expect(echoes("Moose trips over a banana", [recap], true)).toBe(false);
+  expect(echoes("Toast trips over a banana", [recap], true)).toBe(false);
+  expect(echoes("Moose and Toast caught fire", [recap], true)).toBe(true);
+  expect(echoes(recap, [recap], true)).toBe(true);
+});

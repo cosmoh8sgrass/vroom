@@ -54,7 +54,7 @@ test("shouting a new thing gets it drawn, shown in the race and hung in the muse
   await settle(t);
   expect(await piano()).toEqual({ word: "piano", status: "ready", url: expect.stringMatching(/^http/) });
   expect((await t.query(api.things.museum, {})).things).toEqual([
-    { word: "piano", firstCaster: expect.any(String), count: 1, url: expect.stringMatching(/^http/) },
+    { word: "piano", firstCaster: expect.any(String), count: 1, url: expect.stringMatching(/^http/), mine: false },
   ]);
 });
 
@@ -87,7 +87,16 @@ test("a thing called while nothing can be drawn still hangs in the museum, with 
   const t = setup();
   await shout(t, "Kevin is hit by a piano");
   await shout(t, "Crab is hit by a piano", BEN);
-  expect((await t.query(api.things.museum, {})).things).toEqual([{ word: "piano", firstCaster: casterName(ANNA), count: 2, url: null }]);
+  expect((await t.query(api.things.museum, {})).things).toEqual([{ word: "piano", firstCaster: casterName(ANNA), count: 2, url: null, mine: false }]);
+});
+
+test("the museum knows which things you called first by who you are, not by a name somebody else can share", async () => {
+  const t = setup();
+  await shout(t, "Kevin is hit by a piano");
+  const piano = async (casterId: string) => (await t.query(api.things.museum, { casterId })).things.find((x) => x.word === "piano");
+  expect((await piano(ANNA))?.mine).toBe(true);
+  expect((await piano(BEN))?.mine).toBe(false);
+  expect(JSON.stringify(await t.query(api.things.museum, { casterId: BEN }))).not.toContain(ANNA);
 });
 
 test("pictures drawn before anyone visits show in the races the house caster calls", async () => {

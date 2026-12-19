@@ -1,7 +1,7 @@
 import { recall, remember } from "./storage";
 
-// There is no login. This browser makes up a secret id, and the server turns
-// it into a silly name. The id itself is never shown to anybody else.
+// There is no login. This browser makes up a secret id, and it is turned into
+// a silly name (shared/names.ts). The id itself is never shown to anybody else.
 const KEY = "called-it:caster";
 
 function load(): string {

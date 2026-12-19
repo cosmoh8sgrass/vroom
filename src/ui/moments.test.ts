@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { RACERS } from "../../shared/cast";
+import { LEADER, RACERS } from "../../shared/cast";
 import type { GameEvent } from "../../shared/effects";
 import { parseCall } from "../../shared/parser";
 import type { CallView, Caption } from "../race/show";
-import { calledIt, clip, firstEver, namedNobody, prediction } from "./moments";
+import { backs, calledIt, clip, firstEver, namedNobody, prediction, verdict } from "./moments";
 
 const call = (id: string, atMs: number, events: GameEvent[], text = "Kevin will win"): CallView => ({ id, casterName: `Caster ${id}`, text, source: "typed", atMs, events, improvised: false, heardMs: null });
 const caption = (events: GameEvent[], by: string | null = "Velvet Otter"): Caption => ({ key: "k", text: "", by, mine: false, events, improvised: false, heardMs: null });
@@ -23,9 +23,67 @@ describe("calledIt", () => {
     const lead: GameEvent[] = [{ effect: "lead", who: KEVIN }];
     expect(calledIt([call("a", 4000, lead, "Kevin overtakes everyone")], KEVIN, 30_000)).toBeNull();
     expect(calledIt([call("a", 4000, lead, "Kevin takes the lead")], KEVIN, 30_000)).toBeNull();
+    expect(calledIt([call("a", 4000, lead, "Kevin picks up speed and takes the lead")], KEVIN, 30_000)).toBeNull();
     for (const text of ["Kevin is going to win this", "My money's on Kevin", "Kevin wins it", "I bet Kevin takes it", "Kevin for the win"]) {
       expect(calledIt([call("a", 4000, lead, text)], KEVIN, 30_000)?.id).toBe("a");
     }
+  });
+  it("counts the game's own words for a prediction, and the everyday ones", () => {
+    const lead: GameEvent[] = [{ effect: "lead", who: KEVIN }];
+    const said = [
+      "Calling it now, Kevin", "Called it: Kevin", "Kevin. Call it.", "I predict Kevin", "My prediction: Kevin",
+      "I pick Kevin", "Kevin is my pick", "My bet's on Kevin", "I'm betting on Kevin", "I'm rooting for Kevin", "Kevin FTW",
+      "I call Kevin", "I'm calling Kevin", "I'm going with Kevin", "I choose Kevin",
+    ];
+    expect(said.filter((text) => calledIt([call("a", 4000, lead, text)], KEVIN, 30_000) === null)).toEqual([]);
+  });
+  it("doesn't take a bet word in the middle of commentary for a bet", () => {
+    const lead: GameEvent[] = [{ effect: "lead", who: KEVIN }];
+    const said = ["Kevin, pick up the pace and take the lead!", "Kevin takes the lead, you bet", "Kevin overtakes everyone, call it a comeback"];
+    expect(said.filter((text) => calledIt([call("a", 4000, lead, text)], KEVIN, 30_000) !== null)).toEqual([]);
+  });
+});
+
+describe("backs", () => {
+  const bet = (text: string) => backs({ text, events: parseCall(text, { lastRacer: null }).events });
+
+  it("is the runner a bet is on, said, typed or tapped", () => {
+    expect(bet(prediction(5))).toEqual([5]);
+    expect(bet("Calling it: Grandma")).toEqual([1]);
+    expect(bet("My money's on Crab")).toEqual([4]);
+  });
+
+  it("is nobody for a call that only makes something happen, or backs every runner at once", () => {
+    expect(bet("Kevin takes the lead")).toEqual([]);
+    expect(bet("Everyone wins")).toEqual([]);
+  });
+});
+
+describe("verdict", () => {
+  const KEVIN = 5;
+  const MOOSE = 2;
+  /** Kevin won and Moose came 4th. */
+  const order = [KEVIN, 0, 1, MOOSE, 3, 4];
+  const mine = (...ids: string[]) => (id: string) => ids.includes(id);
+  const backs = (id: string, atMs: number, who: number) => call(id, atMs, [{ effect: "lead", who }], `${RACERS[who].name} is going to win this`);
+
+  it("tells this browser where the runner it backed came, when that runner lost", () => {
+    expect(verdict([backs("a", 4000, MOOSE)], order, 30_000, mine("a"))).toEqual({ stamp: null, missed: { racer: MOOSE, place: 3 } });
+  });
+  it("goes by the last bet this browser made before the finish", () => {
+    const calls = [backs("a", 4000, 0), backs("b", 9000, MOOSE), backs("late", 31_000, 1), backs("theirs", 12_000, 4)];
+    expect(verdict(calls, order, 30_000, mine("a", "b", "late"))?.missed).toEqual({ racer: MOOSE, place: 3 });
+  });
+  it("says nothing about a bet that came good, somebody else's bet, or a call that wasn't a bet", () => {
+    expect(verdict([backs("a", 4000, MOOSE), backs("b", 9000, KEVIN)], order, 30_000, mine("a", "b"))).toEqual({ stamp: { name: "Caster b", mine: true }, missed: null });
+    expect(verdict([backs("a", 4000, KEVIN), backs("b", 9000, MOOSE)], order, 30_000, mine("a", "b"))?.missed).toBeNull();
+    expect(verdict([backs("theirs", 4000, MOOSE)], order, 30_000, mine())?.missed).toBeNull();
+    expect(verdict([call("a", 4000, [{ effect: "lead", who: MOOSE }], "Moose takes the lead")], order, 30_000, mine("a"))?.missed).toBeNull();
+    expect(verdict([call("a", 4000, [{ effect: "lead", who: LEADER }], "The leader is going to win this")], order, 30_000, mine("a"))?.missed).toBeNull();
+  });
+  it("still stamps whoever called it, when this browser backed the wrong one", () => {
+    const calls = [backs("theirs", 3000, KEVIN), backs("a", 5000, MOOSE)];
+    expect(verdict(calls, order, 30_000, mine("a"))).toEqual({ stamp: { name: "Caster theirs", mine: false }, missed: { racer: MOOSE, place: 3 } });
   });
 });
 

@@ -1,5 +1,7 @@
 import { RACERS } from "../../shared/cast";
-import { TICKS_PER_SECOND } from "../../shared/sim";
+import type { GameEvent } from "../../shared/effects";
+import { backsToWin } from "../../shared/parser";
+import { standings, TICKS_PER_SECOND } from "../../shared/sim";
 import type { CallView, Caption, Show } from "../race/show";
 import type { PictureView } from "../race/stickers";
 
@@ -14,7 +16,7 @@ export const SPOKEN_GRACE_MS = 2500;
 
 /** What to tell somebody whose call named nobody, and how long to wait first. Null says nothing at all. */
 export function namedNobody(text: string, source: "voice" | "typed" | "tap"): { hint: string; waitMs: number } | null {
-  if (source !== "voice") return { hint: "Name a runner or a thing, like “Crab trips over a trombone”.", waitMs: 0 };
+  if (source !== "voice") return { hint: "Name a runner, a thing or the weather, like “Crab trips over a trombone”.", waitMs: 0 };
   // "Oh no!" or "Wow" is just a commentator being a commentator.
   if (text.trim().split(/\s+/).length <= 2) return null;
   return { hint: `Heard “${text.slice(0, 60)}”. Name a runner, like “Crab falls asleep”.`, waitMs: SPOKEN_GRACE_MS };
@@ -23,21 +25,47 @@ export function namedNobody(text: string, source: "voice" | "typed" | "tap"): { 
 /** Said before it happens, this gets CALLED IT! stamped on the podium. */
 export const prediction = (racer: number) => `${RACERS[racer].name} is going to win this`;
 
-/** Words that back a runner to win. "Kevin overtakes everyone" also puts Kevin in front, but that made it happen. */
-const PREDICTS = /\b(?:win|wins|winning|winner|won|money|bet|backing|my pick)\b/i;
+/** The runners a call bets on to win. "Everyone wins" backs nobody, and "Kevin takes the lead" isn't a bet. */
+export function backs(call: { text: string; events: readonly GameEvent[] }): number[] {
+  if (!backsToWin(call.text)) return [];
+  return call.events.flatMap((e) => (e.effect === "lead" && e.who !== undefined && e.who >= 0 ? [e.who] : []));
+}
 
 /** The first call that said the winner would win, made before the winner crossed the line. */
 export function calledIt(calls: readonly CallView[], winner: number, finishedMs: number): CallView | null {
-  const said = calls.filter((c) => c.atMs < finishedMs && PREDICTS.test(c.text) && c.events.some((e) => e.effect === "lead" && e.who === winner));
+  const said = calls.filter((c) => c.atMs < finishedMs && backs(c).includes(winner));
   return said.sort((a, b) => a.atMs - b.atMs)[0] ?? null;
 }
 
-/** Who gets the stamp on the podium, if anybody. */
-export function podiumCaller(show: Show | null, calls: readonly CallView[], finishers: readonly number[]): { name: string; mine: boolean } | null {
+/** What the podium says about who said who would win. */
+export interface Verdict {
+  /** The first to call the winner gets CALLED IT! stamped on the podium with their name. */
+  stamp: { name: string; mine: boolean } | null;
+  /** The runner this browser last backed, when that runner lost, and where it came: 1 is second. */
+  missed: { racer: number; place: number } | null;
+}
+
+/** Who called it, and how this browser's own bet went. The order is every runner, first to last. */
+export function verdict(calls: readonly CallView[], order: readonly number[], finishedMs: number, isMine: (id: string) => boolean): Verdict {
+  const winner = order[0];
+  const called = calledIt(calls, winner, finishedMs);
+  const stamp = called && { name: called.casterName, mine: isMine(called.id) };
+  // A bet that lost still counted, and hearing so is how somebody finds out that calling the winner is the game.
+  const bets = calls.filter((c) => c.atMs < finishedMs && isMine(c.id) && backs(c).length > 0);
+  const last = bets.reduce<CallView | null>((was, c) => (was && was.atMs > c.atMs ? was : c), null);
+  const racer = last && !stamp?.mine && !backs(last).includes(winner) ? backs(last)[0] : undefined;
+  return { stamp, missed: racer === undefined ? null : { racer, place: order.indexOf(racer) } };
+}
+
+/** What the podium says, once there is a winner. */
+export function podiumCaller(show: Show | null, calls: readonly CallView[], finishers: readonly number[]): Verdict | null {
   const winner = finishers[0];
-  const tick = winner === undefined ? null : show?.stage.state.racers[winner]?.finishedAt;
-  const call = tick == null ? null : calledIt(calls, winner, (tick / TICKS_PER_SECOND) * 1000);
-  return call && { name: call.casterName, mine: show?.isMine(call.id) ?? false };
+  const state = show?.stage.state;
+  const tick = winner === undefined ? null : state?.racers[winner]?.finishedAt;
+  if (!show || !state || tick == null) return null;
+  // The runners behind the podium can still be running. Where they are now is where they came.
+  const order = [winner, ...standings(state).filter((id) => id !== winner)];
+  return verdict(calls, order, (tick / TICKS_PER_SECOND) * 1000, (id) => show.isMine(id));
 }
 
 /** A thing in this call that nobody had a drawing of: being drawn right now, or just arrived. */

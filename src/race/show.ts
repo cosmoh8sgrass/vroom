@@ -5,6 +5,7 @@ import { sfxForEffect, type SfxName } from "../audio/sfx";
 import { sound } from "../audio/sound";
 import { echoes } from "../lib/echo";
 import { recall, remember } from "../lib/storage";
+import { keepAwake } from "../lib/wakelock";
 import { CAPTION_S } from "./camera";
 import { Stage } from "./stage";
 import type { PictureView } from "./stickers";
@@ -62,6 +63,16 @@ const PODIUM_AFTER_MS = 1900;
 const PODIUM_LATEST_MS = 5500;
 /** How long one of our spoken lines can still come back in through a microphone. */
 const ECHO_MS = 8000;
+/** A first tap this soon after the start still hears "And they're off!". */
+const INTRO_LATE_MS = 5000;
+/** How long a called race's podium waits for its spoken recap before saying who won instead. */
+const RECAP_WAIT_MS = 3000;
+/** Later than this, a recap would be cut off by the next race. */
+const RECAP_LATEST_MS = 8000;
+/** A live countdown is a little over 4 s. A replay nobody has pressed play on waits further back than this. */
+const AWAKE_BEFORE_MS = 5000;
+/** Longer than the podium ever stays up while races keep coming, so a track that has gone quiet lets the phone sleep. */
+const PODIUM_AWAKE_MS = 30_000;
 const CLOCK_SLACK_TICKS = TICKS_PER_SECOND / 4;
 const house = new Map<string, string>(HOUSE_LINES.map((l) => [l.key, l.text]));
 const MINE_KEY = "called-it:mine";
@@ -99,7 +110,14 @@ export class Show {
   private lastCount: number | null = null;
   private spoken = new Set<string>();
   private podiumAt: number | null = null;
+  /** What this podium has read out: a winner's line is heard whole, a recap a piece at a time. */
+  private podiumSaid: { lines: string[]; recap: string | null } = { lines: [], recap: null };
+  /** What the last podium read out, kept a little while after the next race loads, when it may still be playing. */
+  private lastPodium: { said: { lines: string[]; recap: string | null }; until: number } | null = null;
+  /** The start went by here, and "And they're off!" hasn't had its chance yet. */
+  private introDue = false;
   private micLive = false;
+  private awake = keepAwake();
   private observer: ResizeObserver;
 
   /** Current race time in milliseconds. Negative before the start. */
@@ -127,6 +145,7 @@ export class Show {
   destroy(): void {
     cancelAnimationFrame(this.frameId);
     this.observer.disconnect();
+    this.awake(false);
     sound.setMusic(false);
     sound.hush();
   }
@@ -158,9 +177,16 @@ export class Show {
 
   /** The database has something new to say about the race. */
   load(race: RaceView): void {
-    const fresh = this.race?.id !== race.id;
+    const before = this.race;
+    const fresh = before?.id !== race.id;
     this.race = race;
     if (fresh) {
+      if (this.podiumAt !== null) {
+        // Only what was said: "Crab wins it!" in the next countdown is somebody's call unless Crab's line just played.
+        this.lastPodium = { said: this.podiumSaid, until: Date.now() + ECHO_MS };
+        // A recap that runs into the next race would be heard by the open mic as somebody's call.
+        if (this.micLive) sound.hush();
+      }
       this.pending = [];
       this.spoken.clear();
       this.begin();
@@ -175,7 +201,9 @@ export class Show {
 
   private begin(): void {
     this.podiumAt = null;
+    this.podiumSaid = { lines: [], recap: null };
     this.lastCount = null;
+    this.introDue = false;
     this.timeline = this.merge();
     this.stage.start(this.race!.seed, this.timeline);
     this.update({ phase: "countdown", caption: null, finishers: [], podiumFor: 0, count: null });
@@ -225,8 +253,12 @@ export class Show {
     const now = this.raceMs;
     const spoken = this.timeline.flatMap((c) => (isHouse(c) && c.atMs <= now && now - c.atMs < ECHO_MS ? [house.get(c.key)!] : []));
     if (now < ECHO_MS) spoken.push(INTRO_LINE.text);
-    if (this.podiumAt !== null) spoken.push(...WINNER_LINES.map((l) => l.text), ...(this.race?.recapText ? [this.race.recapText] : []));
-    return echoes(text, spoken);
+    const podium = this.podiumAt !== null ? [...WINNER_LINES.map((l) => l.text), ...(this.race?.recapText ? [this.race.recapText] : [])] : [];
+    if (this.lastPodium && Date.now() < this.lastPodium.until) {
+      spoken.push(...this.lastPodium.said.lines);
+      if (this.lastPodium.said.recap) podium.push(this.lastPodium.said.recap);
+    }
+    return echoes(text, spoken) || echoes(text, podium, true);
   }
 
   isMine(id: string): boolean {
@@ -250,6 +282,7 @@ export class Show {
     this.countdown(ms);
     this.caption(ms);
     this.podium(ms);
+    this.awake(ms > -AWAKE_BEFORE_MS && (this.podiumAt === null || ms - this.podiumAt < PODIUM_AWAKE_MS));
     this.stage.frame(ms, dt);
     const tick = this.stage.state.tick / TICKS_PER_SECOND;
     sound.setMusic(ms > -3000 && this.podiumAt === null, Math.min(1, Math.max(0, (tick - 12) / 24)));
@@ -259,8 +292,13 @@ export class Show {
     const count = ms < -3000 ? null : ms < 0 ? Math.ceil(-ms / 1000) : ms < 900 ? 0 : null;
     if (count !== this.lastCount) {
       if (count !== null && count > 0) sound.play("countdown", { pitch: 1 });
-      if (count === 0 && this.lastCount !== null) this.speak("intro");
+      if (count === 0 && this.lastCount !== null) this.introDue = true;
       this.lastCount = count;
+    }
+    // Sound only comes on with a first tap, and on a phone that is often just after the start.
+    if (this.introDue && sound.unlocked && this.lines.has("intro") && ms < INTRO_LATE_MS) {
+      this.introDue = false;
+      this.speak("intro");
     }
     this.update({ count, ...(this.podiumAt === null ? { phase: ms < 0 ? ("countdown" as const) : ("racing" as const) } : {}) });
   }
@@ -299,17 +337,39 @@ export class Show {
       this.podiumAt = ms;
       this.stage.showPodium(finishers);
       this.update({ phase: "podium", finishers, caption: null });
-      if (this.race!.calls.length === 0) this.speak(`win-${finishers[0]}`);
     } else if (finishers.join() !== this.snapshot.finishers.join()) {
       // A call from another screen can still be on its way when the podium goes up, and change the past.
       this.stage.showPodium(finishers);
       this.update({ finishers });
     }
-    if (this.race!.recapUrl && !this.spoken.has("recap") && ms - this.podiumAt < 8000) {
-      this.spoken.add("recap");
-      if (!this.micLive) void sound.say(this.race!.recapUrl);
-    }
+    this.announce(ms - this.podiumAt);
     this.update({ podiumFor: Math.floor((ms - this.podiumAt) / 1000) });
+  }
+
+  /**
+   * The recap of a called race, or who won. Both go out over an open mic: nothing said on the podium
+   * can count, so the people who called the race out loud get to hear how it went.
+   */
+  private announce(since: number): void {
+    if (since >= RECAP_LATEST_MS || this.spoken.has("recap")) return;
+    const recap = this.race!.recapUrl;
+    if (recap) {
+      this.spoken.add("recap");
+      // Kept by what actually played, which may be after the next race has loaded.
+      const said = this.podiumSaid;
+      const text = this.race!.recapText ?? null;
+      // Cuts off the winner's line if that went first.
+      void sound.say(recap).then((played) => { if (played) said.recap = text; });
+      return;
+    }
+    // A recap the budget turned down never comes, and one stuck behind drawings comes too late. Better the winner's line than silence.
+    if (this.spoken.has("winner") || (this.race!.calls.length > 0 && since < RECAP_WAIT_MS)) return;
+    const winner = this.snapshot.finishers[0];
+    const url = this.lines.get(`win-${winner}`);
+    if (!url) return;
+    this.spoken.add("winner");
+    const said = this.podiumSaid;
+    void sound.say(url).then((played) => { if (played) said.lines.push(WINNER_LINES[winner].text); });
   }
 
   private speak(key: string): void {

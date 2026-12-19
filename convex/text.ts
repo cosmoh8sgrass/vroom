@@ -1,5 +1,7 @@
 import { DataSet, englishDataset, englishRecommendedTransformers, RegExpMatcher, TextCensor, asteriskCensorStrategy, parseRawPattern } from "obscenity";
 
+export { casterName } from "../shared/names";
+
 /** The word list knows swear words and slurs. These are the ones it leaves out. */
 const HATE = ["hitler", "|heil", "|nazi", "swastika", "holocaust", "genocid", "|lynch", "white power", "gas the jew"];
 const words = HATE.reduce(
@@ -26,14 +28,4 @@ export function cleanText(text: string): string {
   const short = [...visible.replace(/https?:\S+|www\.\S+/gi, "").trim()].slice(0, MAX_CALL_LENGTH).join("");
   const flat = short.replace(SPELLED_OUT, starIfRude).replace(BROKEN_UP, starIfRude);
   return censor.applyTo(flat, matcher.getAllMatches(flat));
-}
-
-const ADJECTIVES = ["Breathless", "Booming", "Velvet", "Thunder", "Nervous", "Golden", "Shouty", "Husky", "Dramatic", "Caffeinated", "Overjoyed", "Unqualified", "Legendary", "Suspicious", "Panicky", "Smooth"];
-const NOUNS = ["Otter", "Biscuit", "Walrus", "Kettle", "Badger", "Trombone", "Pickle", "Falcon", "Noodle", "Goblin", "Lobster", "Waffle", "Penguin", "Teapot", "Yeti", "Mango"];
-
-/** Names are made up from the browser's id, so nobody can type one. */
-export function casterName(casterId: string): string {
-  let h = 2166136261;
-  for (let i = 0; i < casterId.length; i++) h = Math.imul(h ^ casterId.charCodeAt(i), 16777619) >>> 0;
-  return `${ADJECTIVES[h % ADJECTIVES.length]} ${NOUNS[(h >>> 8) % NOUNS.length]}`;
 }

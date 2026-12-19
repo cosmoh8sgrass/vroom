@@ -32,6 +32,8 @@ export default defineSchema({
     result: v.optional(v.object({ finishers: v.array(v.number()), endMs: v.number() })),
     recapId: v.optional(v.id("_storage")),
     recapText: v.optional(v.string()),
+    /** Somebody on the podium is sharing the race, so nobody else may start the next one before `until`. */
+    hold: v.optional(v.object({ until: v.number(), by: v.string() })),
   })
     .index("by_call_count", ["callCount"]),
 
@@ -55,6 +57,8 @@ export default defineSchema({
     status: v.union(v.literal("drawing"), v.literal("ready"), v.literal("failed")),
     imageId: v.optional(v.id("_storage")),
     firstCaster: v.string(),
+    /** Only ever compared on the server, so the museum can say "that's you" without giving it away. Older things lack it. */
+    firstCasterId: v.optional(v.string()),
     count: v.number(),
     attempts: v.number(),
     lastAttemptAt: v.number(),

@@ -3,6 +3,8 @@ import { RACERS } from "../shared/cast";
 import { allCalls } from "../shared/house";
 import { RaceSim, TICKS_PER_SECOND, type TimedCall } from "../shared/sim";
 import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { HOLD_MS, LONGEST_PODIUM_MS, PODIUM_MS } from "./rooms";
 import { ANNA, BEN, goTo, network, NOW, openRoom, RACE_SURELY_OVER_MS, say, settle, setup, watch, type T } from "./test.setup";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -282,6 +284,124 @@ describe("the next race", () => {
     await t.mutation(api.rooms.nextRace, { code, after: 1 });
     expect((await watch(t, code)).id).toBe(second.id);
     expect(await t.run(async (ctx) => (await ctx.db.query("races").take(10)).length)).toBe(2);
+  });
+});
+
+describe("the podium", () => {
+  /** A race whose result is in, with the clock a second past the finish. */
+  async function finished(t: T) {
+    const { code, race } = await openRoom(t);
+    goTo(race, (replay(race).tick / TICKS_PER_SECOND) * 1000 + 1000);
+    await t.mutation(api.rooms.finish, { raceId: race.id });
+    const seen = await watch(t, code);
+    return { code, race: seen, finishedAt: seen.startsAt + seen.result!.endMs };
+  }
+  const hold = async (t: T, race: { id: Id<"races"> }, casterId = ANNA) => await t.mutation(api.rooms.holdPodium, { raceId: race.id, casterId });
+
+  test("ends at the same moment on every screen", async () => {
+    const t = setup();
+    expect((await openRoom(t)).race.podiumUntil).toBeNull();
+    const { race, finishedAt } = await finished(t);
+    expect(race.podiumUntil).toBe(finishedAt + PODIUM_MS);
+  });
+
+  test("waits for somebody sharing the race, however the other screens ask to move on", async () => {
+    const t = setup();
+    const { code, race, finishedAt } = await finished(t);
+    vi.setSystemTime(finishedAt + PODIUM_MS - 2000);
+    await hold(t, race);
+    const until = (await watch(t, code)).podiumUntil!;
+    expect(until).toBe(Date.now() + HOLD_MS);
+    vi.setSystemTime(finishedAt + PODIUM_MS + 1000);
+    // Ben's screen counting down on its own, then Ben pressing Next race.
+    await t.mutation(api.rooms.nextRace, { code, after: 1 });
+    expect(await t.mutation(api.rooms.nextRace, { code, after: 1, casterId: BEN })).toBe("held");
+    expect((await watch(t, code)).id).toBe(race.id);
+    vi.setSystemTime(until);
+    await t.mutation(api.rooms.nextRace, { code, after: 1 });
+    expect((await watch(t, code)).number).toBe(2);
+  });
+
+  test("can still be skipped by whoever is sharing, or by anyone when nobody is", async () => {
+    const t = setup();
+    const sharing = await finished(t);
+    await hold(t, sharing.race);
+    await t.mutation(api.rooms.nextRace, { code: sharing.code, after: 1, casterId: ANNA });
+    expect((await watch(t, sharing.code)).number).toBe(2);
+
+    const quiet = await finished(t);
+    await t.mutation(api.rooms.nextRace, { code: quiet.code, after: 1, casterId: BEN });
+    expect((await watch(t, quiet.code)).number).toBe(2);
+  });
+
+  test("two people sharing at once can't cut each other short", async () => {
+    const t = setup();
+    const { code, race } = await finished(t);
+    await hold(t, race, ANNA);
+    vi.setSystemTime(Date.now() + 1000);
+    await hold(t, race, BEN);
+    expect(await t.mutation(api.rooms.nextRace, { code, after: 1, casterId: BEN })).toBe("held");
+    expect(await t.mutation(api.rooms.nextRace, { code, after: 1, casterId: ANNA })).toBe("held");
+    expect((await watch(t, code)).id).toBe(race.id);
+  });
+
+  test("a made-up id can't skip a hold that two people share", async () => {
+    const t = setup();
+    const { code, race } = await finished(t);
+    await hold(t, race, ANNA);
+    vi.setSystemTime(Date.now() + 1000);
+    await hold(t, race, BEN);
+    expect(await t.mutation(api.rooms.nextRace, { code, after: 1, casterId: "" })).toBe("held");
+    expect((await watch(t, code)).id).toBe(race.id);
+  });
+
+  test("a hold that comes too late to change anything writes nothing", async () => {
+    const t = setup();
+    const { race, finishedAt } = await finished(t);
+    vi.setSystemTime(finishedAt + LONGEST_PODIUM_MS + 1000);
+    await hold(t, race);
+    expect(await t.run(async (ctx) => (await ctx.db.get("races", race.id))?.hold ?? "none")).toBe("none");
+  });
+
+  test("doesn't rewrite the race for a hold that changes nothing much", async () => {
+    const t = setup();
+    const { code, race, finishedAt } = await finished(t);
+    vi.setSystemTime(finishedAt + PODIUM_MS - 2000);
+    await hold(t, race);
+    const until = (await watch(t, code)).podiumUntil;
+    expect(until).toBe(Date.now() + HOLD_MS);
+    vi.setSystemTime(Date.now() + 1000);
+    await hold(t, race);
+    expect((await watch(t, code)).podiumUntil).toBe(until);
+    vi.setSystemTime(Date.now() + 3000);
+    await hold(t, race);
+    expect((await watch(t, code)).podiumUntil).toBe(Date.now() + HOLD_MS);
+  });
+
+  test("can't be held up for ever", async () => {
+    const t = setup();
+    const { code, race, finishedAt } = await finished(t);
+    for (let i = 0; i < 20; i++) {
+      vi.setSystemTime(Date.now() + 5000);
+      await hold(t, race, i % 2 ? ANNA : BEN);
+    }
+    const { podiumUntil } = await watch(t, code);
+    expect(podiumUntil).toBeGreaterThan(finishedAt + LONGEST_PODIUM_MS - HOLD_MS);
+    expect(podiumUntil).toBeLessThanOrEqual(finishedAt + LONGEST_PODIUM_MS);
+    vi.setSystemTime(podiumUntil!);
+    await t.mutation(api.rooms.nextRace, { code, after: 1, casterId: ANNA });
+    expect((await watch(t, code)).number).toBe(2);
+  });
+
+  test("isn't held before the race is over, and never gives away who held it", async () => {
+    const t = setup();
+    const { code, race } = await openRoom(t);
+    goTo(race, 10_000);
+    await hold(t, race);
+    expect((await watch(t, code)).podiumUntil).toBeNull();
+    const done = await finished(t);
+    await hold(t, done.race);
+    expect(JSON.stringify(await watch(t, done.code))).not.toContain(ANNA);
   });
 });
 

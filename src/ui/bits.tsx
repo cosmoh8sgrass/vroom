@@ -105,8 +105,13 @@ export function SoundButton() {
       }}
     >
       <SoundIcon on={sound.on} />
-      {/* A track's header has to stay clear of the progress strip, so there the words give way to the watchers and the replay. */}
-      {waiting && <span className="max-sm:hidden short:hidden group-has-[[data-watching]]/head:hidden group-has-[[data-replay]]/head:hidden">Tap for sound</span>}
+      {/* A track's header has to stay clear of the progress strip, so there the words give way to the watchers and the replay.
+          A phone stacks them in two small lines, no taller than the icon: whoever watches without touching would never hear the commentator. */}
+      {waiting && (
+        <span className="text-left max-sm:text-[12px] max-sm:leading-none short:text-[12px] short:leading-none max-[359px]:hidden group-has-[[data-watching]]/head:hidden group-has-[[data-replay]]/head:hidden">
+          Tap for<br className="hidden max-sm:inline short:inline" /> sound
+        </span>
+      )}
     </Button>
   );
 }

@@ -20,7 +20,7 @@ export async function ensureThing(ctx: MutationCtx, word: string, casterId: stri
     if (!retry) return;
   }
   // The first caller goes on the museum wall now, even if the picture has to wait for a later mention.
-  const id = row?._id ?? (await ctx.db.insert("things", { word, status: "failed", firstCaster: name, count: 1, attempts: 0, lastAttemptAt: 0 }));
+  const id = row?._id ?? (await ctx.db.insert("things", { word, status: "failed", firstCaster: name, firstCasterId: casterId, count: 1, attempts: 0, lastAttemptAt: 0 }));
   if (!env.TREG_TOKEN) return;
   // Check first, then spend: a blocked caster shouldn't use up the site's budget.
   const mine = await limiter.limit(ctx, "picture", { key: casterId });
@@ -140,8 +140,8 @@ const STAND_INS = 12;
 
 /** The wall of everything anyone has shouted into existence: pictures first, then a few of the rest, each newest first. */
 export const museum = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { casterId: v.optional(v.string()) },
+  handler: async (ctx, { casterId }) => {
     const newest = async (status: Doc<"things">["status"], n: number) =>
       n > 0 ? await ctx.db.query("things").withIndex("by_status", (q) => q.eq("status", status)).order("desc").take(n) : [];
     const ready = await newest("ready", MUSEUM_SIZE);
@@ -151,7 +151,13 @@ export const museum = query({
     const careers = await ctx.db.query("careers").withIndex("by_racer").take(6);
     return {
       things: await Promise.all(
-        rows.map(async (r) => ({ word: r.word, firstCaster: r.firstCaster, count: r.count, url: r.imageId ? await ctx.storage.getUrl(r.imageId) : null })),
+        rows.map(async (r) => ({
+          word: r.word,
+          firstCaster: r.firstCaster,
+          count: r.count,
+          url: r.imageId ? await ctx.storage.getUrl(r.imageId) : null,
+          mine: casterId !== undefined && r.firstCasterId === casterId,
+        })),
       ),
       careers: careers.map(({ racer, races, wins, falls, naps, abductions, thingsEaten }) => ({ racer, races, wins, falls, naps, abductions, thingsEaten })),
     };

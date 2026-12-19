@@ -14,6 +14,10 @@ class Sound {
   private voices: GainNode | null = null;
   private clips = new Map<string, Promise<AudioBuffer>>();
   private talking = new Set<AudioBufferSourceNode>();
+  /** Goes up with every hush, so a line that was still loading at the time stays quiet when it arrives. */
+  private hushes = 0;
+  /** Goes up with every line asked for: one that arrives after a newer one was asked for is out of date. */
+  private asked = 0;
   private takes = new Set<AudioBufferSourceNode>();
   private music = false;
   private micLive = false;
@@ -128,14 +132,17 @@ class Sound {
     if (this.unlocked) this.clip(url).catch(() => undefined);
   }
 
-  /** Speak one of our own lines, cutting off the one before. */
-  async say(url: string): Promise<void> {
-    if (!this.unlocked || !this.on) return;
+  /** Speak one of our own lines, cutting off the one before. True if it started. */
+  async say(url: string): Promise<boolean> {
+    if (!this.unlocked || !this.on) return false;
+    const turn = ++this.asked;
+    const hushes = this.hushes;
     const buffer = await this.clip(url).catch(() => null);
     // A caster's own recording has the stage to itself.
-    if (!buffer || !this.unlocked || this.takes.size > 0) return;
-    this.hush();
+    if (!buffer || !this.unlocked || this.takes.size > 0 || turn !== this.asked || hushes !== this.hushes) return false;
+    this.cut();
     this.start(buffer, 0, this.talking);
+    return true;
   }
 
   /** Play a caster's recording from `skip` seconds in, keeping time with the race while it loads. */
@@ -159,6 +166,11 @@ class Sound {
   }
 
   hush(): void {
+    this.hushes++;
+    this.cut();
+  }
+
+  private cut(): void {
     for (const source of this.talking) source.stop();
     this.talking.clear();
   }

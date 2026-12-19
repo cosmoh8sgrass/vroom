@@ -114,6 +114,10 @@ export class Transcriber {
           this.pass = null;
           continue;
         }
+        // Saying it again won't help with these, so the desk says what is really wrong.
+        if (response.status === 429) throw new MicUnavailable("busy");
+        // Out of credit, or a pass refused even when fresh.
+        if (response.status === 401 || response.status === 402 || response.status === 403) throw new MicUnavailable("off");
         throw new Error(`AssemblyAI said ${response.status}`);
       }
     } finally {

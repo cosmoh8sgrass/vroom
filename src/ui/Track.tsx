@@ -9,21 +9,26 @@ import { casterId, tabId } from "../lib/caster";
 import { serverNow, useClockSet } from "../lib/clock";
 import { recall, remember } from "../lib/storage";
 import { Show, type RaceView, type Snapshot } from "../race/show";
+import { Joiner, spokenNothing } from "../voice/join";
 import { Mic, type Heard, type MicState } from "../voice/mic";
 import { transcriber } from "../voice/transcribe";
 import { Button, EyeIcon, FriendIcon, Link, Logo, MicIcon, NewTab, ReplayIcon, SoundButton } from "./bits";
 import { Desk } from "./Desk";
-import { namedNobody, podiumCaller, SPOKEN_GRACE_MS } from "./moments";
+import { backs, namedNobody, podiumCaller, SPOKEN_GRACE_MS } from "./moments";
 import { CaptionBand, Countdown, Result } from "./Overlay";
 import { qr } from "./qr";
 import { keepReplay, keptReplay, visitTrack } from "./trail";
 
 const EMPTY: Snapshot = { phase: "waiting", count: null, caption: null, finishers: [], podiumFor: 0 };
-const PODIUM_SECONDS = 11;
-/** Copying or opening the replay leaves at least this long before this screen moves on. */
-const HOLD_SECONDS = 8;
+/** Saving a voice can outlast one hold of the podium (8 s on the server), so it holds again this often. */
+const HOLD_AGAIN_MS = 5000;
+/** Backed this far in, a runner wins about four races in ten. Backed at the start, hardly more than one in four. */
+const BET_FROM_MS = 15_000;
 /** Set once this browser has made a call, so the ideas stop asking to be pressed. */
 const CALLED_KEY = "called-it:called";
+/** Set once this browser has been shown how to bring in a second screen, so it is never asked again. */
+const INVITED_KEY = "called-it:invited";
+const INVITE_ON_PODIUM_MS = 1500;
 const TEXT_LINK = "font-bold text-cream underline decoration-2 underline-offset-4 hover:text-milk";
 /** The podium's buttons, smaller where the screen is low so they fit two to a row. */
 const ON_PODIUM = "py-3 low:px-3.5 low:py-1.5 low:text-[15px]";
@@ -35,13 +40,28 @@ const MIC_IDLE_MS = 4 * 60_000;
 /** A stretch of your own voice, kept in this tab until you choose to share it. */
 interface Take { raceId: string; fromMs: number; toMs: number; blob: Promise<Blob> }
 
+/**
+ * The open invite card: a code for the phone next to a computer, or on a phone, the link to send.
+ * One that opened by itself goes away again, as somebody calling by voice may never click to close it.
+ */
+type Inviting = { share: boolean } | null;
+
+const touch = () => matchMedia("(pointer: coarse)").matches;
+
+/** Who "he" means: whoever the last call was about. */
+const lastRacer = (view: RaceView) => view.calls.at(-1)?.events.map((e) => e.who).find((w) => w !== undefined && w >= 0) ?? null;
+
 export function Track({ code }: { code: string }) {
   const convex = useConvex();
-  const view = useQuery(api.rooms.watch, { code }) as RaceView | null | undefined;
+  const watched = useQuery(api.rooms.watch, { code });
+  const view = watched as RaceView | null | undefined;
+  /** When every screen moves on together, unless somebody presses Next race sooner. */
+  const podiumUntil = watched?.podiumUntil ?? null;
   const lines = useQuery(api.voice.lines, {});
   const call = useMutation(api.rooms.call);
   const finish = useMutation(api.rooms.finish);
   const nextRace = useMutation(api.rooms.nextRace);
+  const holdPodium = useMutation(api.rooms.holdPodium);
   const wake = useMutation(api.rooms.wake);
   const online = useCallback(() => convex.connectionState().isWebSocketConnected, [convex]);
 
@@ -104,35 +124,77 @@ export function Track({ code }: { code: string }) {
   const idle = useRef(0);
   const lastUseful = useRef(0);
   const raceId = view?.id;
-  const [held, setHeld] = useState<{ raceId: string; until: number } | null>(null);
-  const heldUntil = held && held.raceId === raceId ? held.until : 0;
-  /** Seconds into the podium when this screen starts the next race. */
-  const nextAt = Math.max(PODIUM_SECONDS, heldUntil);
-  const latest = useRef({ show, view, snapshot, nextAt });
-  useEffect(() => { latest.current = { show, view, snapshot, nextAt }; });
+  const over = snapshot.phase === "podium";
+  /** How many tabs have this track open, this one included. */
+  const [people, setPeople] = useState(1);
+  const alone = people < 2;
+  const latest = useRef({ show, view, snapshot, podiumUntil, alone });
+  useEffect(() => { latest.current = { show, view, snapshot, podiumUntil, alone }; });
   // Read when it is called, as a voice being saved calls it again once the save is done.
   const hold = useCallback(() => {
     const { view, snapshot } = latest.current;
     if (!view || snapshot.phase !== "podium") return;
-    const until = snapshot.podiumFor + HOLD_SECONDS;
-    setHeld((was) => ({ raceId: view.id, until: was?.raceId === view.id ? Math.max(was.until, until) : until }));
-  }, []);
+    void holdPodium({ raceId: view.id as Id<"races">, casterId }).catch(() => undefined);
+  }, [holdPodium]);
+
+  // The prediction idea waits for the second half of the race, where backing a runner has a fair chance of coming true.
+  const startsAt = view?.startsAt;
+  const [betRace, setBetRace] = useState<string | null>(null);
+  useEffect(() => {
+    if (!raceId || startsAt === undefined || !clockSet) return;
+    const timer = setTimeout(() => setBetRace(raceId), Math.max(0, startsAt + BET_FROM_MS - serverNow()));
+    return () => clearTimeout(timer);
+  }, [raceId, startsAt, clockSet]);
+  // One bet a race, said, typed or tapped, or tapping through every runner would make the stamp a sure thing.
+  const [backedRace, setBackedRace] = useState<string | null>(null);
+  // A reload in the middle of the race still knows, from the calls this browser made.
+  const backed = backedRace === raceId || (view?.calls.some((c) => (show?.isMine(c.id) ?? false) && backs(c).length > 0) ?? false);
+  const betTime = betRace === raceId && !backed && !over;
 
   const [veteran, setVeteran] = useState(() => recall(CALLED_KEY) !== null);
   const markCalled = useCallback(() => { remember(CALLED_KEY, "yes"); setVeteran(true); }, []);
+
+  const [inviting, setInviting] = useState<Inviting>(null);
+  // Every visit opens a track of its own, so somebody playing alone never sees a call happen on another screen.
+  // The ask waits for the podium: in the race it would cover the caption of the call that just landed.
+  const inviteDue = useRef(false);
+  /** The race whose podium invite button asks to be pressed, once. */
+  const [nudgeRace, setNudgeRace] = useState<string | null>(null);
+  const offerInvite = useCallback(() => {
+    if (recall(INVITED_KEY) === null) inviteDue.current = true;
+  }, []);
+  useEffect(() => {
+    if (snapshot.phase !== "podium" || !inviteDue.current || !alone) return;
+    // Once the winner has had a moment of their own.
+    // The podium button asks, rather than the card opening by itself: the card would cover who won.
+    const timer = setTimeout(() => {
+      inviteDue.current = false;
+      // Used up only once it is seen: a reload before this podium would otherwise lose it for good.
+      remember(INVITED_KEY, "yes");
+      setNudgeRace(raceId ?? null);
+    }, INVITE_ON_PODIUM_MS);
+    return () => clearTimeout(timer);
+  }, [snapshot.phase, alone, raceId]);
+
+  /** The next spoken phrase is the first since the mic went live, which is nearly always somebody testing it. */
+  const micCheck = useRef(false);
 
   /** True if the race took it. */
   const send = useCallback((text: string, source: "voice" | "typed" | "tap", heardMs: number | null = null): boolean => {
     const { show, view, snapshot } = latest.current;
     const no = (why: string) => { tell(why); return false; };
-    if (!show || !view || (source === "voice" && show.isEcho(text))) return false;
-    if (snapshot.phase === "podium") return no("That race is over. Save it for the next one.");
+    if (source === "voice" && (!show || !view || show.isEcho(text))) return false;
+    // A slow phone can show the desk before the track has arrived. A shake alone would look like a refusal.
+    if (!show || !view) return no("Getting the track ready. Try again in a second.");
+    // A mic left on hears the podium being read out and the room cheering. None of that is a late call.
+    if (snapshot.phase === "podium") return source === "voice" ? false : no("That race is over. Save it for the next one.");
     // Sent now, it would wait for the connection and land long after its moment.
     if (!online()) return no("You're offline, so the track can't hear you. Hang on.");
-    const before = view.calls.at(-1)?.events.map((e) => e.who).find((w) => w !== undefined && w >= 0) ?? null;
-    const { events, improvised } = parseCall(text, { lastRacer: before });
+    const checkingMic = source === "voice" && (micCheck.current || !veteran);
+    if (source === "voice") micCheck.current = false;
+    const { events, improvised } = parseCall(text, { lastRacer: lastRacer(view) });
     if (events.length === 0) {
-      const nobody = namedNobody(text, source);
+      const nobody = source === "voice" ? spokenNothing(text, checkingMic) : namedNobody(text, source);
       if (nobody?.waitMs === 0) return no(nobody.hint);
       // Answers can overtake each other, so the lead-in may turn up just after the call it led into.
       if (!nobody || Date.now() - lastTaken.current < SPOKEN_GRACE_MS) return false;
@@ -156,32 +218,64 @@ export function Track({ code }: { code: string }) {
     const atMs = Math.max(0, Math.round(show.raceMs));
     if (show.raceMs < 0) tell("Saved for the starting gun.");
     const local = show.addLocal({ text, source, atMs, events, improvised, heardMs });
+    // Straight away, so a second tap can't place a second bet before the first is answered.
+    const bet = backs({ text, events }).length > 0;
+    if (bet) setBackedRace(view.id);
     const sent = call({ raceId: view.id as Id<"races">, casterId, text, source, atMs, ...(heardMs === null ? {} : { heardMs }) });
     void sent.catch(() => null).then((answer) => {
       show.settle(local, answer?.status === "ok" ? answer.callId : null);
+      // A bet that never reached the track can be made again.
+      if (bet && answer?.status !== "ok") setBackedRace((r) => (r === view.id ? null : r));
+      if (answer?.status === "ok") offerInvite();
       if (!answer) tell("That one didn't reach the track. Try it again.");
       else if (answer.status === "limited") tell("Easy! Let them catch their breath for a second.");
       else if (answer.status === "full") tell("This race can't take any more. Save it for the next one.");
       else if (answer.status === "over") tell("Just too late. Save it for the next race.");
     });
     return true;
-  }, [call, online, tell, markCalled]);
+  }, [call, online, tell, markCalled, veteran, offerInvite]);
 
   // ---------- microphone ----------
 
   const [micState, setMicState] = useState<MicState>("off");
   const [talking, setTalking] = useState(false);
   const [mic, setMic] = useState<Mic | null>(null);
-  const heard = useRef<(h: Heard) => void>(() => undefined);
-  useEffect(() => { heard.current = (h) => { send(h.text, "voice", h.heardMs); }; }, [send]);
+  const sendNow = useRef(send);
+  useEffect(() => { sendNow.current = send; }, [send]);
+  // Any pause ends a phrase, so "Kevin… falls asleep" arrives in two halves that each mean the wrong thing.
+  const joiner = useRef<Joiner | null>(null);
+  useEffect(() => {
+    const made = new Joiner(
+      (text) => {
+        const { view } = latest.current;
+        return view ? parseCall(text, { lastRacer: lastRacer(view) }) : { events: [], improvised: false };
+      },
+      (h) => { sendNow.current(h.text, "voice", h.heardMs); },
+    );
+    joiner.current = made;
+    return () => made.stop();
+  }, []);
+  const hear = useCallback((h: Heard) => {
+    const { show, snapshot } = latest.current;
+    // Not even held for joining: it would be glued onto the next real call.
+    if (show?.isEcho(h.text) || snapshot.phase === "podium") return;
+    joiner.current?.hear(h);
+  }, []);
   const toggleMic = useCallback(() => {
     let current = mic;
     if (!current) {
       current = new Mic(transcriber(() => convex.action(api.voice.micToken, { casterId })), {
         state: setMicState,
-        talking: setTalking,
-        heard: (h) => heard.current(h),
-        trouble: (error) => { console.warn("Speech failed", error); tell("Didn't catch that. Say it again?"); },
+        talking: (on) => {
+          setTalking(on);
+          joiner.current?.talking(on);
+        },
+        heard: hear,
+        trouble: (error) => {
+          console.warn("Speech failed", error);
+          // Blaming the speaker for a slow connection only gets them shouting.
+          tell(error instanceof DOMException && error.name === "TimeoutError" ? "Your connection is slow, so that one got lost. Say it again, or type it." : "Didn't catch that. Say it again?");
+        },
       });
       setMic(current);
     }
@@ -190,9 +284,13 @@ export function Track({ code }: { code: string }) {
       sound.play("micOff");
     } else {
       lastUseful.current = Date.now();
-      void current.start().then(() => { if (current.state === "live") sound.play("micOn"); });
+      void current.start().then(() => {
+        if (current.state !== "live") return;
+        micCheck.current = true;
+        sound.play("micOn");
+      });
     }
-  }, [mic, convex, tell]);
+  }, [mic, convex, tell, hear]);
   useEffect(() => () => mic?.stop(), [mic]);
   // Nobody should be on air without knowing it: not from another tab, and not after they stopped playing.
   useEffect(() => {
@@ -216,9 +314,10 @@ export function Track({ code }: { code: string }) {
   const micWas = useRef<MicState>("off");
   useEffect(() => {
     if (micState === "off") return;
-    if (micWas.current === "live" && (micState === "missing" || micState === "unavailable")) tell("Your mic went off. Tap to try again.");
+    // When it gave up on transcribing, the desk's own "type instead" is the right advice, not "tap again".
+    if (micWas.current === "live" && (micState === "missing" || micState === "unavailable") && !mic?.gaveUp) tell("Your mic went off. Tap to try again.");
     micWas.current = micState;
-  }, [micState, tell]);
+  }, [micState, tell, mic]);
 
   // Space works the mic, unless somebody is typing or on a button.
   useEffect(() => {
@@ -237,7 +336,6 @@ export function Track({ code }: { code: string }) {
   // ---------- your own voice, for the replay ----------
 
   const takes = useRef<Take[]>([]);
-  const over = snapshot.phase === "podium";
   useEffect(() => {
     if (!mic || !show || !raceId || micState !== "live" || over) return;
     const blob = mic.record();
@@ -262,13 +360,13 @@ export function Track({ code }: { code: string }) {
   useEffect(() => {
     let busy = 0;
     const timer = setInterval(() => {
-      const { show, view, snapshot, nextAt } = latest.current;
+      const { show, view, snapshot, podiumUntil } = latest.current;
       if (!show || !view || document.hidden || Date.now() < busy || !online()) return;
       const stale = show.raceMs > 80_000 && snapshot.podiumFor < 2;
       if (snapshot.phase === "podium" && !view.result) {
         busy = Date.now() + 1200;
         void finish({ raceId: view.id as Id<"races"> }).catch(() => undefined);
-      } else if (snapshot.phase === "podium" && (snapshot.podiumFor >= nextAt || stale)) {
+      } else if (snapshot.phase === "podium" && ((podiumUntil !== null && serverNow() >= podiumUntil) || stale)) {
         if (idle.current >= IDLE_RACES) return setRestingAfter(view.id);
         busy = Date.now() + 2500;
         void nextRace({ code, after: view.number }).catch(() => undefined);
@@ -279,7 +377,11 @@ export function Track({ code }: { code: string }) {
   const skip = () => {
     idle.current = 0;
     setRestingAfter(null);
-    if (view) void nextRace({ code, after: view.number }).catch(() => tell("Couldn't reach the track."));
+    if (!view) return;
+    void nextRace({ code, after: view.number, casterId }).then(
+      (answer) => { if (answer === "held") tell("Hang on, somebody's still sharing this race."); },
+      () => tell("Couldn't reach the track."),
+    );
   };
 
   const [text, setText] = useState("");
@@ -304,7 +406,7 @@ export function Track({ code }: { code: string }) {
       <header className="group/head pointer-events-none absolute inset-x-0 top-0 z-40 flex items-start justify-between p-4 *:pointer-events-auto short:p-2.5">
         <Logo className="shrink-0 max-[359px]:shrink" />
         <div className="flex items-center gap-2.5 sm:gap-3.5">
-          {view && <Watching code={code} />}
+          {view && <Watching code={code} onCount={setPeople} />}
           {/* The progress strip stops 340 px short of the right edge, or 280 px on screens 480 px tall or less (Stage.drawStrip), so the words only show where
               they fit, and a narrow phone has no room for both. The podium has its own replay button. */}
           {lastCalled && !over && (
@@ -318,18 +420,18 @@ export function Track({ code }: { code: string }) {
               <ReplayIcon /><span className="max-[1400px]:hidden group-has-[[data-watching]]/head:hidden">Replay of race {lastCalled.number}</span>
             </NewTab>
           )}
-          <Invite />
+          <Invite inviting={inviting} setInviting={setInviting} />
           <SoundButton />
         </div>
       </header>
 
       <CaptionBand caption={snapshot.caption} talking={talking && snapshot.phase !== "podium"} pictures={view?.pictures} />
       <Countdown count={snapshot.count} />
-      {snapshot.phase !== "podium" && <div ref={deskBox} className="contents"><Desk mic={mic} micState={micState} talking={talking} hint={hint} text={text} setText={setText} onMic={toggleMic} onSend={send} firstTime={!veteran} /></div>}
+      {snapshot.phase !== "podium" && <div ref={deskBox} className="contents"><Desk mic={mic} micState={micState} talking={talking} hint={hint} text={text} setText={setText} onMic={toggleMic} onSend={send} firstTime={!veteran} betTime={betTime} alone={alone} /></div>}
 
       <Result snapshot={snapshot} recap={view?.recapText ?? null} caller={view ? podiumCaller(show, view.calls, snapshot.finishers) : null}>
         <Button tone="tomato" className={`px-6 text-lg max-sm:px-4 max-sm:text-base ${ON_PODIUM}`} onClick={skip}>
-          {resting ? "Still there? Race again" : `Next race${snapshot.podiumFor < nextAt ? ` in ${nextAt - snapshot.podiumFor}` : ""}`}
+          {resting ? "Still there? Race again" : <>Next race<NextIn until={podiumUntil} /></>}
         </Button>
         {view && view.calls.length > 0 && (
           <>
@@ -341,6 +443,13 @@ export function Track({ code }: { code: string }) {
           </>
         )}
         {micState === "live" && <Button className={`text-tomato! ${ON_PODIUM}`} onClick={toggleMic}><MicIcon className="size-5" />On air</Button>}
+        {/* The wait for the next race is the moment to bring in a second screen, and the reason to. */}
+        {alone && (
+          <Button className={ON_PODIUM} onClick={() => shareTrack(setInviting)} style={nudgeRace !== null && nudgeRace === view?.id ? { animation: "nudge 1.5s ease-in-out infinite" } : undefined}>
+            <FriendIcon />
+            {touch() ? "Invite a friend" : <><span className="low:hidden">Play on your phone too</span><span className="hidden low:inline">Add your phone</span></>}
+          </Button>
+        )}
         <div className="flex w-full flex-wrap items-center gap-x-5 gap-y-2 tall:justify-center low:gap-x-3 low:gap-y-1 low:text-[15px]">
           {view && view.calls.length > 0 && <CopyReplay key={view.id} raceId={view.id} onCopy={hold} />}
           <Link to="/museum" className={TEXT_LINK}>Things people called</Link>
@@ -354,8 +463,20 @@ export function Track({ code }: { code: string }) {
 const never = () => () => undefined;
 const empty = () => EMPTY;
 
-function Watching({ code }: { code: string }) {
+/** The seconds left on the podium. Every screen counts down to the same moment. */
+function NextIn({ until }: { until: number | null }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => tick((n) => n + 1), 250);
+    return () => clearInterval(timer);
+  }, []);
+  const left = until === null ? 0 : Math.ceil((until - serverNow()) / 1000);
+  return left > 0 ? ` in ${left}` : null;
+}
+
+function Watching({ code, onCount }: { code: string; onCount: (people: number) => void }) {
   const people = usePresence(api.presence, code, tabId, 20_000)?.filter((p) => p.online).length ?? 1;
+  useEffect(() => onCount(people), [people, onCount]);
   if (people < 2) return null;
   return (
     <span className="sticker-sm inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-2 font-bold text-cream" title={`${people} people on this track`} data-watching>
@@ -364,45 +485,54 @@ function Watching({ code }: { code: string }) {
   );
 }
 
-function Invite() {
-  const [open, setOpen] = useState(false);
+const SHARED = { title: "Called It", text: "Whatever we say happens in this race:" };
+
+/** Phones have a real share sheet. A computer shows a code for the phone next to it. */
+function shareTrack(setInviting: (inviting: Inviting) => void): void {
+  if (navigator.share && touch()) void navigator.share({ ...SHARED, url: location.href }).catch(() => undefined);
+  else setInviting({ share: false });
+}
+
+function Invite({ inviting, setInviting }: { inviting: Inviting; setInviting: (inviting: Inviting) => void }) {
   const box = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setInviting(null), [setInviting]);
   useEffect(() => {
-    if (!open) return;
-    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    if (!inviting) return;
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) close(); };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
     addEventListener("pointerdown", away);
     addEventListener("keydown", escape);
     return () => { removeEventListener("pointerdown", away); removeEventListener("keydown", escape); };
-  }, [open]);
-  const share = () => {
-    // Phones have a real share sheet. A computer shows a code for the phone next to it.
-    if (navigator.share && matchMedia("(pointer: coarse)").matches) void navigator.share({ title: "Called It", text: "Whatever we say happens in this race:", url: location.href }).catch(() => undefined);
-    else setOpen((was) => !was);
-  };
+  }, [inviting, close]);
   return (
     <div ref={box} className="relative flex">
-      <Button onClick={share} aria-label="Invite a friend to this track" aria-expanded={open} className="max-lg:px-3"><FriendIcon /><span className="max-lg:hidden short:hidden">Invite</span></Button>
-      {open && <InviteCard url={location.href} />}
+      <Button onClick={() => (inviting ? close() : shareTrack(setInviting))} aria-label="Invite a friend to this track" aria-expanded={inviting !== null} className="max-lg:px-3"><FriendIcon /><span className="max-lg:hidden short:hidden">Invite</span></Button>
+      {inviting && <InviteCard url={location.href} share={inviting.share} />}
     </div>
   );
 }
 
-function InviteCard({ url }: { url: string }) {
+function InviteCard({ url, share }: { url: string; share: boolean }) {
   const code = useMemo(() => {
+    if (share) return null;
     try {
       return qr(url);
     } catch {
       return null;
     }
-  }, [url]);
+  }, [url, share]);
   const [copied, setCopied] = useState(false);
   const copy = () => void navigator.clipboard.writeText(url).then(() => setCopied(true), () => window.prompt("Copy this link", url));
+  const sheet = share && typeof navigator.share === "function";
   return (
     <div role="dialog" aria-label="Invite a friend" className="sticker absolute top-full right-0 mt-5 flex w-[250px] flex-col items-center gap-3 rounded-2xl bg-milk p-4 text-center text-ink" style={{ animation: "pop-in 220ms var(--ease-pop)" }}>
       {code && <QrCode grid={code} />}
-      <p className="text-[15px] leading-snug font-bold text-balance">{code ? "Point your phone here. Whatever you say there happens here." : "Send this link. Whatever they say there happens here."}</p>
-      <Button tone="tomato" onClick={copy}>{copied ? "Link copied" : "Copy the link"}</Button>
+      <p className="text-[15px] leading-snug font-bold text-balance">
+        {share ? "Send this track to a friend. Whatever you say happens on their screen too." : code ? "Point your phone here. Whatever you say there happens here." : "Send this link. Whatever they say there happens here."}
+      </p>
+      {sheet
+        ? <Button tone="tomato" onClick={() => void navigator.share({ ...SHARED, url }).catch(() => undefined)}>Send the link</Button>
+        : <Button tone="tomato" onClick={copy}>{copied ? "Link copied" : "Copy the link"}</Button>}
     </div>
   );
 }
@@ -434,7 +564,7 @@ interface VoiceProps {
   /** When you called something out loud, in race time. */
   spoken: number[];
   tell: (text: string) => void;
-  /** Keeps the podium up, so the next race doesn't take the button away mid-save, and again so the answer can be read. */
+  /** Keeps the podium up on every screen, so the next race doesn't take the button away mid-save, and again so the answer can be read. */
   hold: () => void;
 }
 
@@ -447,6 +577,7 @@ function AddVoice({ raceId, takes, spoken, tell, hold }: VoiceProps) {
     const best = takes.current.filter((t) => t.raceId === raceId).sort((a, b) => calls(b) - calls(a))[0];
     if (!best) return tell("There's no recording of you from this race.");
     hold();
+    const holding = setInterval(hold, HOLD_AGAIN_MS);
     setVoice("saving");
     try {
       const blob = await best.blob;
@@ -459,6 +590,7 @@ function AddVoice({ raceId, takes, spoken, tell, hold }: VoiceProps) {
       setVoice("idle");
       tell("Your voice couldn't be added this time.");
     } finally {
+      clearInterval(holding);
       hold();
     }
   };

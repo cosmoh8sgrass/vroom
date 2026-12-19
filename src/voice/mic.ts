@@ -1,4 +1,5 @@
 import { sound } from "../audio/sound";
+import { keepAwake } from "../lib/wakelock";
 import { Resampler, Segmenter } from "./segmenter";
 import { MicUnavailable, type Transcriber } from "./transcribe";
 
@@ -30,6 +31,8 @@ const problem = (error: unknown): MicState => (error instanceof MicUnavailable &
 const IN_TURN_MS = 1500;
 /** A microphone muted this long has been taken away, not just hiccuped. */
 const MUTED_MS = 2000;
+/** Phrases lost in a row before it is the connection or AssemblyAI, not the speaker. */
+const FAILS_TO_GIVE_UP = 3;
 
 interface Phrase { abort: AbortController; result: Promise<string>; quietSince: number }
 
@@ -45,6 +48,11 @@ export class Mic {
   private speaking = false;
   private recorder: MediaRecorder | null = null;
   private starting = 0;
+  private failures = 0;
+  /** It stopped itself because transcribing kept failing or was refused, where trying again soon won't help. */
+  gaveUp = false;
+  // Nobody touches a phone they are talking into, and a locked one loses its mic.
+  private awake = keepAwake();
 
   constructor(private readonly transcriber: Pick<Transcriber, "ready" | "transcribe">, private readonly on: Listeners) {}
 
@@ -54,6 +62,11 @@ export class Mic {
 
   private set(state: MicState): void {
     this.state = state;
+    if (state === "live") {
+      this.failures = 0;
+      this.gaveUp = false;
+    }
+    this.awake(state === "live");
     sound.setRecording(state === "asking" || state === "live");
     this.on.state(state);
   }
@@ -169,12 +182,21 @@ export class Mic {
     this.handed = (async () => {
       try {
         const [text] = await Promise.all([result, turn]);
+        this.failures = 0;
         if (text) this.on.heard({ text, heardMs: Math.round(performance.now() - quietSince) });
       } catch (error) {
+        const live = this.state === "live";
         if (error instanceof MicUnavailable) {
+          this.gaveUp = true;
           this.stop();
           this.set(problem(error));
-        } else this.on.trouble(error);
+        } else if (live && ++this.failures >= FAILS_TO_GIVE_UP) {
+          // "Say it again" to a mic that can't hear anybody just has them shouting.
+          this.gaveUp = true;
+          this.stop();
+          this.set("unavailable");
+          // The phrases still on their way when it gave up fail too, and nobody is listening any more.
+        } else if (live) this.on.trouble(error);
       } finally {
         this.pending--;
         this.tell();

@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RACERS } from "../../shared/cast";
+import { WINNER_LINES } from "../../shared/house";
 import { parseCall } from "../../shared/parser";
 import { standings, TICKS_PER_SECOND } from "../../shared/sim";
+import { sound } from "../audio/sound";
 import { act, type Act } from "./acting";
 import type { Camera } from "./camera";
 import { Show, type RaceView } from "./show";
@@ -20,15 +22,16 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { next = callback; return 1; });
   vi.stubGlobal("cancelAnimationFrame", () => undefined);
 });
+afterEach(() => vi.restoreAllMocks());
 
 const race = (calls: RaceView["calls"] = []): RaceView => ({ id: "race", number: 1, seed: 7, startsAt: 0, result: null, recapText: null, recapUrl: null, calls, pictures: [] });
 
 /** A show on a screen of this size, with a race clock the test moves. */
-function open(w: number, h: number) {
-  let ms = -3500;
+function open(w: number, h: number, Made: typeof Show = Show, from = -3500) {
+  let ms = from;
   let at = 0;
   const canvas = { clientWidth: w, clientHeight: h, width: 0, height: 0, getContext: () => nothing } as unknown as HTMLCanvasElement;
-  const show = new Show(canvas, () => ms);
+  const show = new Made(canvas, () => ms);
   show.load(race());
   return {
     show,
@@ -41,7 +44,19 @@ function open(w: number, h: number) {
       }
     },
     get ms() { return ms; },
+    untilPodium() {
+      while (show.snapshot.phase !== "podium") this.play(ms + 100);
+    },
   };
+}
+
+const said = (text: string): RaceView["calls"][number] => ({ id: "said", casterName: "Pat", text, source: "voice", atMs: 2000, events: parseCall(text).events, improvised: false, heardMs: 400 });
+
+/** Sound that has been switched on, minus the speakers. */
+function speakers() {
+  vi.spyOn(sound, "play").mockImplementation(() => undefined);
+  vi.spyOn(sound, "warm").mockImplementation(() => undefined);
+  return { unlocked: vi.spyOn(sound, "unlocked", "get").mockReturnValue(true), say: vi.spyOn(sound, "say").mockResolvedValue(true) };
 }
 
 describe("show", () => {
@@ -119,5 +134,137 @@ describe("show", () => {
     before.settle(local, "call-1");
     before.destroy();
     expect(open(1440, 900).show.isMine("call-1")).toBe(true);
+  });
+
+  it("reads the recap out on the podium even while the mic is on", () => {
+    const { say } = speakers();
+    const screen = open(1440, 900);
+    const called = race([said("Toast falls asleep")]);
+    screen.show.load(called);
+    screen.show.setMicLive(true);
+    screen.untilPodium();
+    screen.show.load({ ...called, recapText: "Toast slept through it.", recapUrl: "recap.mp3" });
+    screen.play(screen.ms + 500);
+    expect(say).toHaveBeenCalledWith("recap.mp3");
+  });
+
+  it("still knows the recap for its own voice after the next race has loaded, and cuts it off", async () => {
+    const { say } = speakers();
+    const hush = vi.spyOn(sound, "hush").mockImplementation(() => undefined);
+    const screen = open(1440, 900);
+    const called = race([said("Toast falls asleep")]);
+    screen.show.load(called);
+    screen.show.setMicLive(true);
+    screen.untilPodium();
+    const recapText = "Moose was flattened by a piano and Toast caught fire.";
+    screen.show.load({ ...called, recapText, recapUrl: "recap.mp3" });
+    screen.play(screen.ms + 500);
+    await Promise.resolve();
+    expect(say).toHaveBeenCalledWith("recap.mp3");
+    hush.mockClear();
+    screen.show.load({ ...race(), id: "next", number: 2 });
+    expect(hush).toHaveBeenCalled();
+    expect(screen.show.isEcho("and Toast caught fire")).toBe(true);
+  });
+
+  it("doesn't take a prediction for the next race as an echo of lines it never read out", () => {
+    speakers();
+    vi.spyOn(sound, "hush").mockImplementation(() => undefined);
+    const screen = open(1440, 900);
+    screen.show.setLines(WINNER_LINES.map((l) => ({ key: l.key, url: `${l.key}.mp3` })));
+    const called = race([said("Toast falls asleep")]);
+    screen.show.load(called);
+    screen.show.setMicLive(true);
+    screen.untilPodium();
+    screen.show.load({ ...called, recapText: "Moose was flattened by a piano and Toast caught fire.", recapUrl: "recap.mp3" });
+    screen.play(screen.ms + 500);
+    screen.show.load({ ...race(), id: "next", number: 2 });
+    for (const line of ["Crab wins it!", "Come on, Toast wins it!", "Pigeon wins it, come on Pigeon!", "Kevin wins this!"]) expect(screen.show.isEcho(line), line).toBe(false);
+  });
+
+  it("knows the winner's line it read out after the next race has loaded", async () => {
+    const { say } = speakers();
+    vi.spyOn(sound, "hush").mockImplementation(() => undefined);
+    const screen = open(1440, 900);
+    screen.show.setLines(WINNER_LINES.map((l) => ({ key: l.key, url: `${l.key}.mp3` })));
+    screen.show.load(race());
+    screen.show.setMicLive(true);
+    screen.untilPodium();
+    screen.play(screen.ms + 500);
+    await Promise.resolve();
+    const winner = screen.show.snapshot.finishers[0];
+    expect(say).toHaveBeenCalledWith(`win-${winner}.mp3`);
+    screen.show.load({ ...race(), id: "next", number: 2 });
+    expect(screen.show.isEcho(WINNER_LINES[winner].text)).toBe(true);
+    expect(screen.show.isEcho(WINNER_LINES[(winner + 1) % WINNER_LINES.length].text.split("!")[0] + "!")).toBe(false);
+  });
+
+  it("doesn't count a winner's line that never played, with the sound off", async () => {
+    const { say } = speakers();
+    say.mockResolvedValue(false);
+    vi.spyOn(sound, "hush").mockImplementation(() => undefined);
+    const screen = open(1440, 900);
+    screen.show.setLines(WINNER_LINES.map((l) => ({ key: l.key, url: `${l.key}.mp3` })));
+    screen.show.load(race());
+    screen.show.setMicLive(true);
+    screen.untilPodium();
+    screen.play(screen.ms + 500);
+    await Promise.resolve();
+    const winner = screen.show.snapshot.finishers[0];
+    expect(say).toHaveBeenCalledWith(`win-${winner}.mp3`);
+    screen.show.load({ ...race(), id: "next", number: 2 });
+    expect(screen.show.isEcho(WINNER_LINES[winner].text.split("!")[0] + "!")).toBe(false);
+  });
+
+  it("says who won when a called race's recap is refused or slow, and still plays the recap if it turns up", () => {
+    const { say } = speakers();
+    const screen = open(1440, 900);
+    screen.show.setLines(WINNER_LINES.map((l) => ({ key: l.key, url: `${l.key}.mp3` })));
+    const called = race([said("Kevin takes the lead")]);
+    screen.show.load(called);
+    screen.untilPodium();
+    screen.play(screen.ms + 4000);
+    expect(say).toHaveBeenCalledWith(`win-${screen.show.snapshot.finishers[0]}.mp3`);
+    screen.show.load({ ...called, recapText: "Kevin led.", recapUrl: "recap.mp3" });
+    screen.play(screen.ms + 500);
+    expect(say).toHaveBeenLastCalledWith("recap.mp3");
+  });
+
+  it("says the intro when sound comes on just after the start", () => {
+    const { unlocked, say } = speakers();
+    unlocked.mockReturnValue(false);
+    const screen = open(1440, 900);
+    screen.show.setLines([{ key: "intro", url: "intro.mp3" }]);
+    screen.play(1500);
+    say.mockClear();
+    // Their first tap anywhere.
+    unlocked.mockReturnValue(true);
+    screen.play(1600);
+    expect(say).toHaveBeenCalledWith("intro.mp3");
+  });
+
+  it("keeps a phone's screen on through the race, and lets it sleep once the podium has sat a while", async () => {
+    vi.resetModules();
+    const { Show: Fresh } = await import("./show");
+    let locks = 0;
+    vi.stubGlobal("navigator", { wakeLock: { request: () => { locks++; return Promise.resolve({ addEventListener: () => undefined, release: () => { locks--; return Promise.resolve(); } }); } } });
+    const settle = () => new Promise((done) => setTimeout(done, 0));
+    // A replay waits here until somebody presses play.
+    const screen = open(390, 844, Fresh, -10_000);
+    screen.play(-9000);
+    await settle();
+    expect(locks).toBe(0);
+    screen.play(-2000);
+    await settle();
+    expect(locks).toBe(1);
+    screen.untilPodium();
+    // The next race is on its way.
+    screen.play(screen.ms + 8000, 250);
+    await settle();
+    expect(locks).toBe(1);
+    // Nobody pressed anything, so the track is resting.
+    screen.play(screen.ms + 60_000, 250);
+    await settle();
+    expect(locks).toBe(0);
   });
 });

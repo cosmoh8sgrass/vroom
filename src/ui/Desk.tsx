@@ -36,6 +36,10 @@ interface Props {
   onSend: (text: string, source: "typed" | "tap") => boolean;
   /** Nobody in this browser has called anything yet. */
   firstTime: boolean;
+  /** Far enough into the race that backing a runner has a fair chance of coming true. */
+  betTime: boolean;
+  /** Nobody else is watching this track. */
+  alone: boolean;
 }
 
 /** Typing stops dead at the limit, so say how close it is. */
@@ -44,7 +48,7 @@ const COUNT_FROM = 160;
 /** Somebody was in the middle of typing when the last race ended. */
 let midSentence = false;
 
-export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSend, firstTime }: Props) {
+export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSend, firstTime, betTime, alone }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
   /** The words of a call that was turned down, until they are edited. */
@@ -61,14 +65,18 @@ export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSen
   }, []);
   const [start, setStart] = useState(() => Math.floor(Math.random() * IDEAS.length));
   const live = micState === "live";
-  const [title, more] = SAYS[micState];
+  const [title, said] = SAYS[micState];
+  // Every visit opens a track of its own, so without this nobody would find out a call happens on every screen watching.
+  const more = firstTime && micState === "off" ? `${said} ${alone ? "Anyone you invite sees it too." : "Everyone watching sees it too."}` : said;
   // Held sideways there is only room for words that matter right now.
   // A first visit gets the explanation too, or a phone held sideways shows only a button and a box.
   const urgent = hint !== null || (micState !== "off" && !live) || firstTime;
-  // The name of the game, and the one idea that pays off only at the end, so it is always among them.
-  const [first, ...rest] = [0, 1, 2].map((i) => IDEAS[(start + i) % IDEAS.length]);
-  const ideas = [first, prediction(start % RACERS.length), ...rest];
-  const example = IDEAS[start % IDEAS.length];
+  const picks = [0, 1, 2, 3].map((i) => IDEAS[(start + i) % IDEAS.length]);
+  // Backed early, a runner hardly ever holds on, and a lost bet teaches nothing about CALLED IT. Late, it often comes true.
+  const bet = betTime ? prediction(start % RACERS.length) : null;
+  const ideas = bet ? [bet, ...picks.slice(0, 3)] : picks;
+  const label = bet ? "Call the winner:" : firstTime ? "Try one:" : null;
+  const example = bet ?? picks[0];
 
   return (
     <div className="absolute inset-x-0 bottom-0 z-10 mx-auto flex max-w-[940px] items-center gap-7 px-4 pb-4 max-md:flex-col max-md:gap-3.5 max-md:pb-4 short:flex-row! short:gap-4! short:pb-3!">
@@ -77,7 +85,7 @@ export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSen
         {/* The ground under it can be anything from grass to fresh snow, so the words bring their own background. */}
         <div data-floats className={`w-fit rounded-xl bg-ink/80 px-3.5 py-2 text-milk max-md:self-center max-md:text-center ${urgent ? "short:absolute short:bottom-full short:left-4 short:bg-ink short:px-3 short:py-1.5" : "short:hidden"}`}>
           <p className="short:hidden font-display text-[clamp(19px,2.1vw,27px)] leading-tight">{live && talking ? "Go on…" : title}</p>
-          <p className={`text-[15px] leading-snug text-balance ${hint ? "font-bold text-sun" : "text-milk/95"}`} role="status">{hint ?? (live ? <>Try “{example}”.</> : more)}</p>
+          <p className={`text-[15px] leading-snug text-balance ${hint ? "font-bold text-sun" : "text-milk/95"}`} role="status">{hint ?? (live ? <>{bet ? "Call the winner:" : "Try"} “{example}”.</> : more)}</p>
         </div>
         <form
           ref={form}
@@ -85,8 +93,12 @@ export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSen
           onSubmit={(e) => {
             e.preventDefault();
             if (!text.trim()) return;
-            if (onSend(text.trim(), "typed")) setText("");
-            else {
+            if (onSend(text.trim(), "typed")) {
+              setText("");
+              // A phone's keyboard pushes the caption off the top, so the proof the call landed would go unseen.
+              // A laptop keeps the box, to type the next one straight away.
+              if (matchMedia("(pointer: coarse)").matches) input.current?.blur();
+            } else {
               refused();
               // Kept to fix or send again, but the next thing typed replaces it instead of gluing on.
               turnedDown.current = text;
@@ -113,14 +125,19 @@ export function Desk({ mic, micState, talking, hint, text, setText, onMic, onSen
           <button type="submit" aria-label="Make it happen" className="press grid size-10 shrink-0 place-items-center rounded-full bg-tomato text-milk hover:bg-[#ff6142]"><SendIcon /></button>
         </form>
         <div className="scrollbar-none short:hidden [mask-image:linear-gradient(90deg,#000_93%,transparent)] -mx-4 flex gap-2 overflow-x-auto px-4 pt-1 pb-1.5 md:mx-0 md:px-0" aria-label="Ideas. Press one and it happens.">
-          {firstTime && <span className="shrink-0 self-center rounded-full bg-ink px-2.5 py-1 text-[14px] font-bold text-sun">Try one:</span>}
+          {label && <span className="shrink-0 self-center rounded-full bg-ink px-2.5 py-1 text-[14px] font-bold text-sun">{label}</span>}
           {ideas.map((idea, i) => (
             <button
               key={idea}
               type="button"
-              onClick={() => { if (!onSend(idea, "tap")) refused(); setStart((s) => s + 1 + ideas.indexOf(idea)); }}
-              className={`press shrink-0 rounded-full border-[2.5px] border-ink px-3 py-1 text-[14px] font-bold text-ink ${firstTime && i === 0 ? "bg-sun hover:bg-[#ffd34f]" : "bg-cream hover:bg-white"}`}
-              style={firstTime && i === 0 ? { animation: "nudge 1.5s ease-in-out infinite" } : undefined}
+              onClick={() => {
+                const taken = onSend(idea, "tap");
+                if (!taken) refused();
+                if (idea !== bet) setStart((s) => s + 1 + picks.indexOf(idea));
+              }}
+              className={`press shrink-0 rounded-full border-[2.5px] border-ink px-3 py-1 text-[14px] font-bold text-ink ${label && i === 0 ? "bg-sun hover:bg-[#ffd34f]" : "bg-cream hover:bg-white"}`}
+              // Highlighted for everyone, but only a newcomer's keeps asking to be pressed.
+              style={label && i === 0 && firstTime ? { animation: "nudge 1.5s ease-in-out infinite" } : undefined}
             >
               {idea}
             </button>

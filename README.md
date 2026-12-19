@@ -12,7 +12,23 @@ call the race. Say "Moose slips on a banana" and there is a banana, and there go
 second after you stop talking. Everybody else on the track sees it at the same moment, and they can grab
 their own mic and make it worse.
 
+Why Called It? Whatever the commentator calls comes true. Name the winner before they cross the line and you
+called it: the podium stamps CALLED IT! on the winner's step.
+
 No login and nothing to install. No microphone? Type it instead.
+
+## Try it in two minutes (no mic needed)
+
+Open the link and a race starts by itself. Then:
+
+1. **Back a runner.** Late in the race, press the "… is going to win this" idea under the text box, or type
+   "Calling it: Grandma". It gives them a push, but it is still a race. If they win, you called it.
+2. **Drop a thing on somebody.** Type "A trombone falls on Pigeon", then something odd of your own: an
+   animal, an instrument, a piece of furniture. It knows 1,200 things, and the first person ever to say one
+   sees it drawn there and then. Every drawing ends up in the
+   [museum](https://perceptive-jay-149.convex.site/museum).
+3. **Watch it again.** When the race is over, press Watch the replay. The same race plays again, worked out
+   from the calls alone.
 
 ## What you can say
 
@@ -25,15 +41,16 @@ If nobody is talking, a house commentator calls the race, so it is never quiet.
 
 | On a phone | At the end |
 |---|---|
-| <img src="docs/phone.png" alt="The race on a phone, with a crab being lifted into a UFO" width="260"> | <img src="docs/podium.png" alt="Kevin on the top step, with a one line summary of what happened to everybody" width="560"> |
+| <img src="docs/phone.png" alt="The race on a phone, with a crab being lifted into a UFO" width="260"> | <img src="docs/podium.png" alt="Grandma on the top step, with a You CALLED IT! stamp for the person who said she would win" width="560"> |
 
 ## How it works
 
 **The race is never sent over the network.** It is worked out from a seed and a list of calls, each with the
 moment it was made. Every browser runs the same simulation from the same list, so every screen shows the same
-race down to the last decimal. When a call arrives late, the browser rewinds to that moment and plays forward
-again in under a frame. The server runs the same code to decide who won. That also makes every race
-replayable from a link, without filming anything.
+race down to the last decimal. To keep it that way the simulation only adds, subtracts, multiplies and
+divides: `Math.sin` can differ between browsers in the last digit, and the races would drift apart. When a call
+arrives late, the browser rewinds to that moment and plays forward again in under a frame. The server runs the
+same code to decide who won. That also makes every race replayable from a link, without filming anything.
 
 **From your mouth to the track in about half a second.** The browser listens for pauses. 180 ms into a pause it
 already sends the phrase to be transcribed, and throws the answer away if you carry on talking. By the time it
@@ -46,7 +63,7 @@ When it knows the runner but not the verb, the race improvises.
 
 | Part | What it does | Where |
 |---|---|---|
-| [Convex](https://convex.dev) | Tracks, calls, results, limits, live updates, files and the website itself | `convex/` |
+| [Convex](https://convex.dev) | Tracks, calls, results, limits, live updates, files and the website itself, with the rate limiter, presence and static hosting components | `convex/` |
 | [AssemblyAI](https://www.assemblyai.com) | Turns speech into text, and speaks the house commentator and the recap | `src/voice/transcribe.ts`, `convex/voice.ts` |
 | [Treg](https://treg.to) | Draws new things with FLUX Schnell | `convex/things.ts` |
 | React and canvas | The characters and effects are all drawn in code, and all the sounds are made in the browser | `src/race/`, `src/audio/` |
