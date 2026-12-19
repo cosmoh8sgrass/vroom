@@ -1,19 +1,19 @@
-# Called It
+# Vroom
 
 **A silly cartoon race where whatever the commentator says, happens.**
 
-**Play it:** https://perceptive-jay-149.convex.site. Open it on two screens, or press Invite and scan the code
+**Play it:** https://playvroom.pages.dev. Open it on two screens, or press Invite and scan the code
 with your phone.
 
-![A crab being abducted by aliens while a giant grandma and burning toast race on](docs/called-it.png)
+![A crab being abducted by aliens while a giant grandma races on and a shark chases Kevin](docs/vroom.png)
 
 Six runners set off: a moose, a grandma, a slice of toast, a pigeon, a crab and Kevin. You take the mic and
 call the race. Say "Moose slips on a banana" and there is a banana, and there goes the moose, about half a
 second after you stop talking. Everybody else on the track sees it at the same moment, and they can grab
 their own mic and make it worse.
 
-Why Called It? Whatever the commentator calls comes true. Name the winner before they cross the line and you
-called it: the podium stamps CALLED IT! on the winner's step.
+Whatever the commentator calls comes true, so name the winner before they cross the line and the podium
+stamps CALLED IT! on the winner's step.
 
 No login and nothing to install. No microphone? Type it instead.
 
@@ -26,7 +26,7 @@ Open the link and a race starts by itself. Then:
 2. **Drop a thing on somebody.** Type "A trombone falls on Pigeon", then something odd of your own: an
    animal, an instrument, a piece of furniture. It knows 1,200 things, and the first person ever to say one
    sees it drawn there and then. Every drawing ends up in the
-   [museum](https://perceptive-jay-149.convex.site/museum).
+   [museum](https://playvroom.pages.dev/museum).
 3. **Watch it again.** When the race is over, press Watch the replay. The same race plays again, worked out
    from the calls alone.
 
@@ -63,7 +63,8 @@ When it knows the runner but not the verb, the race improvises.
 
 | Part | What it does | Where |
 |---|---|---|
-| [Convex](https://convex.dev) | Tracks, calls, results, limits, live updates, files and the website itself, with the rate limiter, presence and static hosting components | `convex/` |
+| [Convex](https://convex.dev) | Tracks, calls, results, limits, live updates, files and a copy of the website, with the rate limiter, presence and static hosting components | `convex/` |
+| [Cloudflare Pages](https://pages.cloudflare.com) | Serves the website at the address above | `dist/` after a build |
 | [AssemblyAI](https://www.assemblyai.com) | Turns speech into text, and speaks the house commentator and the recap | `src/voice/transcribe.ts`, `convex/voice.ts` |
 | [Treg](https://treg.to) | Draws new things with FLUX Schnell | `convex/things.ts` |
 | React and canvas | The characters and effects are all drawn in code, and all the sounds are made in the browser | `src/race/`, `src/audio/` |
@@ -85,13 +86,14 @@ npx convex run voice:prepare            # speak the house commentator's lines, o
 npx convex run things:prepare '{"words":["banana","trombone"]}'   # draw a few things before anyone visits
 ```
 
-To put it online, `npm run deploy` pushes the backend and uploads the website to Convex static hosting.
+To put it online, set `SITE_URL` to the public address (for the link preview picture), then `npm run deploy`. It
+pushes the backend, uploads the website to Convex static hosting, and puts the same build on Cloudflare Pages.
 
 `npm test` runs the simulation, parser, voice and server tests. `npm run lint` checks types and style.
 
 ## Your voice
 
 Speech goes from your browser straight to AssemblyAI to be turned into text, and only while the mic button is
-on. Called It doesn't keep the sound. After a race you can choose to add your voice to the replay; then anybody
+on. Vroom doesn't keep the sound. After a race you can choose to add your voice to the replay; then anybody
 with the replay link can hear it. The words you call are part of the race, so anybody on the track or with the
 replay link can read them.

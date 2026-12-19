@@ -400,7 +400,7 @@ export function Track({ code }: { code: string }) {
 
   return (
     <main className="relative h-full overflow-hidden bg-sun select-none" onPointerDown={() => { idle.current = 0; }}>
-      <h1 className="sr-only">Called It: a race where whatever the commentator says happens</h1>
+      <h1 className="sr-only">Vroom: a race where whatever the commentator says happens</h1>
       <canvas ref={canvas} className="absolute inset-0 size-full" aria-hidden />
       {/* Above the podium's words, so the invite card opens over them. Only the buttons take clicks. */}
       <header className="group/head pointer-events-none absolute inset-x-0 top-0 z-40 flex items-start justify-between p-4 *:pointer-events-auto short:p-2.5">
@@ -485,7 +485,7 @@ function Watching({ code, onCount }: { code: string; onCount: (people: number) =
   );
 }
 
-const SHARED = { title: "Called It", text: "Whatever we say happens in this race:" };
+const SHARED = { title: "Vroom", text: "Whatever we say happens in this race:" };
 
 /** Phones have a real share sheet. A computer shows a code for the phone next to it. */
 function shareTrack(setInviting: (inviting: Inviting) => void): void {

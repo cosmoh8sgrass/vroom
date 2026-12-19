@@ -133,7 +133,7 @@ function Missed({ racer, place }: NonNullable<Verdict["missed"]>) {
   );
 }
 
-/** Slapped on the winner's step. Called It is the name of the game, so this is the moment it pays off. */
+/** Slapped on the winner's step. Calling the winner is the one thing a commentator can get right, so it gets the biggest moment. */
 function Stamp({ caller }: { caller: NonNullable<Verdict["stamp"]> }) {
   useEffect(() => {
     const landed = setTimeout(() => { sound.play("bonk"); sound.play("cheer", { volume: 0.8 }); }, 1950);

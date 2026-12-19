@@ -1,5 +1,5 @@
 {
-  "name": "called-it",
+  "name": "vroom",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -10,7 +10,7 @@
     "lint": "npm run typecheck && eslint .  --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "test": "vitest run",
     "preview": "vite preview",
-    "deploy": "npx @convex-dev/static-hosting deploy"
+    "deploy": "npx @convex-dev/static-hosting deploy && npx wrangler pages deploy dist --project-name playvroom --branch main"
   },
   "dependencies": {
     "@convex-dev/presence": "^0.4.1",

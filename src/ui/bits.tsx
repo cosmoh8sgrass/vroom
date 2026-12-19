@@ -24,10 +24,10 @@ export function Logo({ className = "" }: { className?: string }) {
   return (
     <a
       href="/"
-      aria-label="Called It, start a new track"
+      aria-label="Vroom, start a new track"
       className={`press sticker-sm inline-block -rotate-3 rounded-xl bg-tomato px-2.5 py-1.5 font-display text-[17px] leading-[0.92] text-milk sm:px-3.5 sm:py-2 sm:text-[25px] short:px-2.5! short:py-1.5! short:text-[17px]! ${className}`}
     >
-      CALLED <span className="text-sun">IT</span>
+      VR<span className="text-sun">OO</span>M
     </a>
   );
 }
