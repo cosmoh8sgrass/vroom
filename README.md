@@ -2,6 +2,9 @@
 
 **A silly cartoon race where whatever the commentator says, happens.**
 
+**Play it:** https://perceptive-jay-149.convex.site. Open it on two screens, or press Invite and scan the code
+with your phone.
+
 ![A crab being abducted by aliens while a giant grandma and burning toast race on](docs/called-it.png)
 
 Six runners set off: a moose, a grandma, a slice of toast, a pigeon, a crab and Kevin. You take the mic and
@@ -62,7 +65,10 @@ calls, and things show up as emoji:
 npx convex env set ASSEMBLYAI_API_KEY   # speech to text and spoken lines
 npx convex env set TREG_TOKEN           # drawing new things
 npx convex run voice:prepare            # speak the house commentator's lines, once
+npx convex run things:prepare '{"words":["banana","trombone"]}'   # draw a few things before anyone visits
 ```
+
+To put it online, `npm run deploy` pushes the backend and uploads the website to Convex static hosting.
 
 `npm test` runs the simulation, parser, voice and server tests. `npm run lint` checks types and style.
 

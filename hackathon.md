@@ -3,17 +3,17 @@
 - **Project:** Called It
 - **Event:** Build Break
 - **What it does:** A silly cartoon race where whatever the commentator says into their microphone happens on every screen watching.
-- **Live app:** not deployed
+- **Live app:** https://perceptive-jay-149.convex.site
 - **Repo:** none
 - **Frontend:** Convex static hosting
-- **Convex deployment:** not deployed
+- **Convex deployment:** https://perceptive-jay-149.convex.cloud
 - **Components:** @convex-dev/static-hosting, @convex-dev/rate-limiter, @convex-dev/presence
 - **Partner stack:** convex, treg, assemblyai
 - **Convex features:** schema, tables, indexes, queries, mutations, actions, crons, scheduled functions, file storage, realtime queries
 - **Auth:** none
 - **AI models:** AssemblyAI universal-3-6-pro (speech to text), AssemblyAI text to speech with the aai-brayden voice, FLUX Schnell through Treg (pictures)
 - **Started:** 2026-12-18T17:00:44Z
-- **Last updated:** 2026-12-18T18:44:43Z
+- **Last updated:** 2026-12-19T15:39:51Z
 
 ## Partner evidence
 
@@ -53,3 +53,31 @@ stopped working after a day, lost connections, and swear words spelled out with
 spaces (`src/voice/segmenter.ts`, `src/ui/Track.tsx`, `convex/rooms.ts`,
 `convex/text.ts`). Real Treg drawings are still waiting for a spending limit to be
 raised, so new things show up as emoji for now.
+
+### 2026-12-18 - b3a8ee8
+A shared link now shows a picture of the race in chat apps. The build adds the
+preview image only when it knows the public address (`vite.config.ts`).
+
+### 2026-12-19 - b471717
+Second full review, and fixes for what it found. Limits now apply per network
+before any shared allowance is spent, and mic passes last two minutes
+(`convex/limits.ts`, `convex/voice.ts`). Two open mics hearing the same words make
+it happen once. The parser understands "everyone except", "won't" and many more
+everyday lines (`shared/parser.ts`). Somebody who predicts the winner gets a
+CALLED IT stamp on the podium, and Invite shows a QR code (`src/ui/moments.ts`,
+`src/ui/qr.ts`). Treg's spending limit was raised, so things are really drawn now.
+
+### 2026-12-19 - 77ec33b
+Drawings come out in their real colours, and slow ones are checked again later
+instead of failing (`convex/things.ts`). The camera only widens for a runner who
+is out of view (`src/race/camera.ts`). The track is laid out from the measured
+height of the desk below it, and survives a phone being turned on the podium
+(`src/race/stage.ts`).
+
+### 2026-12-19 - 138c5fc
+Put it online with Convex static hosting at the live URL above. Two screens on
+one track saw a typed call within about 0.6 s, and a spoken call landed too. The
+recap tells the story of what people called (`shared/recap.ts`). The first
+spoken call is as quick as the rest, and the browser remembers which calls were
+yours after a reload (`src/voice/transcribe.ts`, `src/race/show.ts`). "My money's
+on Kevin" and "I bet Kevin takes it" count as bets (`shared/parser.ts`).
