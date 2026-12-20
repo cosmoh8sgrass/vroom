@@ -5,7 +5,7 @@
 - **What it does:** A silly cartoon race where whatever the commentator says into their microphone happens on every screen watching.
 - **Live app:** https://playvroom.pages.dev
 - **Repo:** https://github.com/cosmoh8sgrass/vroom
-- **Frontend:** Cloudflare Pages
+- **Frontend:** Other
 - **Convex deployment:** https://perceptive-jay-149.convex.cloud
 - **Components:** @convex-dev/rate-limiter, @convex-dev/presence
 - **Partner stack:** convex, treg, assemblyai
