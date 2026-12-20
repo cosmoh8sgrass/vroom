@@ -76,14 +76,26 @@ npm install
 npm run dev
 ```
 
-That starts a Convex backend and the website. Two keys switch on the extras. Without them you can still type
-calls, and things show up as emoji:
+That starts a Convex backend and the website. Two keys switch on the extras: `ASSEMBLYAI_API_KEY` for speech to
+text and the spoken lines, and `TREG_TOKEN` for drawing new things. Without them you can still type calls, and
+things show up as emoji. Each command asks for the key:
 
 ```
-npx convex env set ASSEMBLYAI_API_KEY   # speech to text and spoken lines
-npx convex env set TREG_TOKEN           # drawing new things
-npx convex run voice:prepare            # speak the house commentator's lines, once
-npx convex run things:prepare '{"words":["banana","trombone"]}'   # draw a few things before anyone visits
+npx convex env set ASSEMBLYAI_API_KEY
+npx convex env set TREG_TOKEN
+```
+
+Then speak the house commentator's lines once, and draw a few things before anyone visits:
+
+```
+npx convex run voice:prepare
+npx convex run things:prepare '{"words":["banana","trombone"]}'
+```
+
+In Windows PowerShell, put a backslash before each inner quote:
+
+```
+npx convex run things:prepare '{\"words\":[\"banana\",\"trombone\"]}'
 ```
 
 To put it online, set `SITE_URL` to the public address (for the link preview picture), then `npm run deploy`. It
