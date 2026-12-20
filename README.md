@@ -97,3 +97,7 @@ Speech goes from your browser straight to AssemblyAI to be turned into text, and
 on. Vroom doesn't keep the sound. After a race you can choose to add your voice to the replay; then anybody
 with the replay link can hear it. The words you call are part of the race, so anybody on the track or with the
 replay link can read them.
+
+## License
+
+Apache 2.0, see [LICENSE.txt](LICENSE.txt). Vroom started from the Convex React + Vite starter by Convex, Inc.
