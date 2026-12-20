@@ -1,6 +1,6 @@
 import { RACERS } from "../../shared/cast";
 import { RaceSim, standings, tickOf, TICKS_PER_SECOND, TRACK_LENGTH, type Moment, type Prop, type RacerState, type Status, type TimedCall } from "../../shared/sim";
-import { act, chaseGap, left, since, spring, type Act } from "./acting";
+import { act, chaseGap, lateTags, left, since, spring, type Act } from "./acting";
 import { Camera } from "./camera";
 import { Particles, type Bit } from "./particles";
 import { BODIES } from "./racers";
@@ -234,17 +234,16 @@ export class Stage {
     });
     const order = s.racers.map((r) => r.id).sort((a, b) => a + acts[a].lane + (s.racers[a].move?.id === "piggyback" ? 0.2 : 0) - b - acts[b].lane - (s.racers[b].move?.id === "piggyback" ? 0.2 : 0));
     const tags = this.tags(acts);
-    // Names would be hidden by a chaser drawn over them, so from the chased runner's lane on they wait for it.
-    const late: number[] = [];
+    const late = lateTags(order, s.racers.map((r) => r.move?.id === "chasedBy"), tags.map((t) => t.off));
+    // A frame that stopped part-way, on a drawing error, would leave its chasers to be drawn again in this one.
+    this.chasers.length = 0;
     for (const id of order) {
       for (const prop of s.props) if (prop.lane === id) this.drawProp(prop, now);
       this.drawRacer(s.racers[id], acts[id], now, dt);
-      if (this.glow[id] > 0) continue;
-      if (this.chasers.length > 0) late.push(id);
-      else this.drawTag(tags[id]);
+      if (this.glow[id] <= 0 && !late.has(id)) this.drawTag(tags[id]);
     }
     for (const draw of this.chasers.splice(0)) draw();
-    for (const id of late) this.drawTag(tags[id]);
+    for (const id of order) if (this.glow[id] <= 0 && late.has(id)) this.drawTag(tags[id]);
     this.drawFights(s.racers, acts, now);
     this.particles.step(dt);
     this.particles.draw(c, v.cam);

@@ -56,6 +56,20 @@ export function chaseGap(t: number, height: number, half: number, x: number, sca
   return behind - Math.sin(t * 5) * LUNGE + (1 - smooth(t / 0.3)) * 160;
 }
 
+/**
+ * Runners whose name tags wait until the chasers are drawn, as a chaser goes over every runner and must not hide a name.
+ * Those are the names from the first chased runner's lane on, which sit around the chaser, and the faces at the edges
+ * of the screen from any lane, as a chaser kept on the screen runs where the left-hand ones sit. Names on the screen in
+ * farther lanes keep their place, so the runners in front still cover them.
+ * order: runner ids in the order they are drawn. chased: whether each runner is being chased. off: whether each
+ * runner's tag is a face at the edge of the screen, because they are off it.
+ */
+export function lateTags(order: number[], chased: boolean[], off: boolean[]): Set<number> {
+  const first = order.findIndex((id) => chased[id]);
+  if (first < 0) return new Set();
+  return new Set(order.filter((id, i) => i >= first || off[id]));
+}
+
 export function act(r: RacerState, race: RaceState, now: number, visualX: number, thingLift: number): Act {
   const t = now / TICKS_PER_SECOND;
   const stride = Math.min(2, Math.abs(r.speed) / BASE_SPEED);
