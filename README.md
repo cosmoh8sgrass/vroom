@@ -63,7 +63,7 @@ When it knows the runner but not the verb, the race improvises.
 
 | Part | What it does | Where |
 |---|---|---|
-| [Convex](https://convex.dev) | Tracks, calls, results, limits, live updates, files and a copy of the website, with the rate limiter, presence and static hosting components | `convex/` |
+| [Convex](https://convex.dev) | Tracks, calls, results, limits, live updates and files, with the rate limiter and presence components | `convex/` |
 | [Cloudflare Pages](https://pages.cloudflare.com) | Serves the website at the address above | `dist/` after a build |
 | [AssemblyAI](https://www.assemblyai.com) | Turns speech into text, and speaks the house commentator and the recap | `src/voice/transcribe.ts`, `convex/voice.ts` |
 | [Treg](https://treg.to) | Draws new things with FLUX Schnell | `convex/things.ts` |
@@ -87,7 +87,7 @@ npx convex run things:prepare '{"words":["banana","trombone"]}'   # draw a few t
 ```
 
 To put it online, set `SITE_URL` to the public address (for the link preview picture), then `npm run deploy`. It
-pushes the backend, uploads the website to Convex static hosting, and puts the same build on Cloudflare Pages.
+pushes the backend, builds the website against it, and puts the build on Cloudflare Pages.
 
 `npm test` runs the simulation, parser, voice and server tests. `npm run lint` checks types and style.
 

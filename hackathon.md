@@ -5,9 +5,9 @@
 - **What it does:** A silly cartoon race where whatever the commentator says into their microphone happens on every screen watching.
 - **Live app:** https://playvroom.pages.dev
 - **Repo:** none
-- **Frontend:** Cloudflare Pages, with the same build on Convex static hosting at https://perceptive-jay-149.convex.site
+- **Frontend:** Cloudflare Pages
 - **Convex deployment:** https://perceptive-jay-149.convex.cloud
-- **Components:** @convex-dev/static-hosting, @convex-dev/rate-limiter, @convex-dev/presence
+- **Components:** @convex-dev/rate-limiter, @convex-dev/presence
 - **Partner stack:** convex, treg, assemblyai
 - **Convex features:** schema, tables, indexes, queries, mutations, actions, crons, scheduled functions, file storage, realtime queries
 - **Auth:** none
@@ -17,7 +17,7 @@
 
 ## Partner evidence
 
-- **Convex:** tracks, calls, the referee that replays each race, live updates, limits, files and website hosting (`convex/schema.ts`, `convex/rooms.ts`, `convex/convex.config.ts`)
+- **Convex:** tracks, calls, the referee that replays each race, live updates, limits and files (`convex/schema.ts`, `convex/rooms.ts`, `convex/convex.config.ts`)
 - **Treg:** draws a new thing with FLUX Schnell the first time anybody says it (`convex/things.ts`)
 - **AssemblyAI:** turns the commentator's speech into text straight from the browser with a short-lived pass, and speaks the house commentator and the race recap (`src/voice/transcribe.ts`, `convex/voice.ts`)
 
@@ -75,7 +75,7 @@ height of the desk below it, and survives a phone being turned on the podium
 (`src/race/stage.ts`).
 
 ### 2026-12-19 - 138c5fc
-Put it online with Convex static hosting at the live URL above. Two screens on
+Put it online with Convex static hosting. Two screens on
 one track saw a typed call within about 0.6 s, and a spoken call landed too. The
 recap tells the story of what people called (`shared/recap.ts`). The first
 spoken call is as quick as the rest, and the browser remembers which calls were
