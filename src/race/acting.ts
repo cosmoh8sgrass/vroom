@@ -37,6 +37,25 @@ export const left = (status: Status, now: number) => (status.until - now) / TICK
 
 export const BASE_SPEED = 1000 / (38 * TICKS_PER_SECOND);
 
+/** Local units a chaser lunges forwards and drops back by. */
+const LUNGE = 14;
+/** Screen pixels a chaser keeps clear of the left edge. */
+const CHASE_EDGE = 10;
+
+/**
+ * Local units between a runner and the thing chasing them, which runs in from behind.
+ * On a phone the runner somebody just named is often the last one, near the left edge, where the usual gap put the
+ * chaser half off the screen. So it closes in instead, but its front stops at the runner's middle, give or take a
+ * lunge, or it would hide who it is chasing.
+ * t: seconds since the chase began. height: the chaser's thingHeight. half: half the chaser's width in local units.
+ * x: the runner's screen position in pixels. scale: pixels per local unit in the runner's lane.
+ */
+export function chaseGap(t: number, height: number, half: number, x: number, scale: number): number {
+  const room = (x - CHASE_EDGE) / scale - half - LUNGE;
+  const behind = Math.max(half, Math.min(100 + height * 0.35, room));
+  return behind - Math.sin(t * 5) * LUNGE + (1 - smooth(t / 0.3)) * 160;
+}
+
 export function act(r: RacerState, race: RaceState, now: number, visualX: number, thingLift: number): Act {
   const t = now / TICKS_PER_SECOND;
   const stride = Math.min(2, Math.abs(r.speed) / BASE_SPEED);

@@ -1,6 +1,6 @@
 import { RACERS } from "../../shared/cast";
 import { RaceSim, standings, tickOf, TICKS_PER_SECOND, TRACK_LENGTH, type Moment, type Prop, type RacerState, type Status, type TimedCall } from "../../shared/sim";
-import { act, left, since, spring, type Act } from "./acting";
+import { act, chaseGap, left, since, spring, type Act } from "./acting";
 import { Camera } from "./camera";
 import { Particles, type Bit } from "./particles";
 import { BODIES } from "./racers";
@@ -67,6 +67,8 @@ export class Stage {
   private podium: { finishers: number[]; since: number } | null = null;
   private faces: HTMLCanvasElement[] | null = null;
   private emit = new Map<string, number>();
+  /** Whatever is chasing a runner, drawn after all of them this frame. */
+  private chasers: (() => void)[] = [];
   private still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
@@ -232,11 +234,17 @@ export class Stage {
     });
     const order = s.racers.map((r) => r.id).sort((a, b) => a + acts[a].lane + (s.racers[a].move?.id === "piggyback" ? 0.2 : 0) - b - acts[b].lane - (s.racers[b].move?.id === "piggyback" ? 0.2 : 0));
     const tags = this.tags(acts);
+    // Names would be hidden by a chaser drawn over them, so from the chased runner's lane on they wait for it.
+    const late: number[] = [];
     for (const id of order) {
       for (const prop of s.props) if (prop.lane === id) this.drawProp(prop, now);
       this.drawRacer(s.racers[id], acts[id], now, dt);
-      if (this.glow[id] <= 0) this.drawTag(tags[id]);
+      if (this.glow[id] > 0) continue;
+      if (this.chasers.length > 0) late.push(id);
+      else this.drawTag(tags[id]);
     }
+    for (const draw of this.chasers.splice(0)) draw();
+    for (const id of late) this.drawTag(tags[id]);
     this.drawFights(s.racers, acts, now);
     this.particles.step(dt);
     this.particles.draw(c, v.cam);
@@ -332,7 +340,7 @@ export class Stage {
     c.save();
     c.translate(x, y);
     c.scale(scale, scale);
-    if (m) this.behind(r, m, a, t, rest);
+    if (m) this.behind(r, m, a, t, rest, x, scale);
     c.restore();
 
     const paint = (dx: number, dy: number, k: number) => {
@@ -456,7 +464,8 @@ export class Stage {
     }
   }
 
-  private behind(r: RacerState, m: Status, a: Act, t: number, rest: number): void {
+  /** x and scale: where the runner is on the screen, in pixels, and pixels per local unit. */
+  private behind(r: RacerState, m: Status, a: Act, t: number, rest: number, x: number, scale: number): void {
     const { c, pen: p } = this;
     const both = (draw: () => void) => { p.edge = CREAM; p.halo = true; draw(); p.halo = false; draw(); };
     switch (m.id) {
@@ -467,9 +476,20 @@ export class Stage {
       }
       case "chasedBy": {
         const h = thingHeight(m.thing!, m.size);
-        const gap = 100 + h * 0.35 - Math.sin(t * 5) * 14 + (1 - ease(t / 0.3)) * 160;
+        const { aspect } = this.stickers.get(m.thing!);
+        // Half of what thing() draws, so the whole chaser fits between the runner and the edge.
+        const half = (h * 1.12 * aspect) / Math.sqrt(Math.max(1, aspect)) / 2;
+        const gap = chaseGap(t, h, half, x, scale);
         this.shadow(-gap, 0, h * 0.4);
-        this.thing(m.thing!, -gap, -Math.abs(Math.sin(t * 9)) * 20, h * 1.12, Math.sin(t * 9) * 0.13);
+        // The shadow stays down here, under the nearer lanes, but the chaser waits until every runner is drawn,
+        // or a runner in a nearer lane covers it.
+        const at = c.getTransform();
+        this.chasers.push(() => {
+          c.save();
+          c.setTransform(at);
+          this.thing(m.thing!, -gap, -Math.abs(Math.sin(t * 9)) * 20, h * 1.12, Math.sin(t * 9) * 0.13);
+          c.restore();
+        });
         break;
       }
       case "tripOver":
