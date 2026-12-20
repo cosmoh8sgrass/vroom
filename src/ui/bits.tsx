@@ -1,7 +1,8 @@
-import { useConvexConnectionState } from "convex/react";
+import { useConvex } from "convex/react";
 import { useEffect, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { RACERS } from "../../shared/cast";
 import { sound } from "../audio/sound";
+import { DOWN_GRACE_MS, trouble } from "../lib/connection";
 import { go } from "../lib/route";
 
 export function Link({ to, className = "", children }: { to: string; className?: string; children: ReactNode }) {
@@ -122,17 +123,48 @@ export function SoundButton() {
 
 /** Calls wait in a queue while the connection is down, so without this everything would look fine. */
 export function Offline() {
-  const { isWebSocketConnected, hasEverConnected } = useConvexConnectionState();
-  const [long, setLong] = useState(false);
+  const convex = useConvex();
+  const [banner, setBanner] = useState<string | null>(null);
   useEffect(() => {
-    if (isWebSocketConnected) return;
-    const timer = setTimeout(() => setLong(true), 2500);
-    return () => { clearTimeout(timer); setLong(false); };
-  }, [isWebSocketConnected]);
-  if (isWebSocketConnected || !long) return null;
+    let troubleSince: number | null = null;
+    let lost = false;
+    const check = () => {
+      const state = convex.connectionState();
+      const now = Date.now();
+      const why = trouble({
+        onLine: navigator.onLine,
+        connected: state.isWebSocketConnected,
+        inflightMutations: state.inflightMutations,
+        inflightActions: state.inflightActions,
+        oldestRequest: state.timeOfOldestInflightRequest?.getTime() ?? null,
+      }, now);
+      if (why === null) {
+        troubleSince = null;
+        lost = false;
+      } else {
+        troubleSince ??= now;
+        // Once up, it stays up until the line is fine again, rather than flickering as the reason changes.
+        lost ||= why === "stuck" || now - troubleSince >= DOWN_GRACE_MS;
+      }
+      setBanner(!lost ? null : state.hasEverConnected ? "Lost the track. Getting back on…" : "Can't reach the track yet. Still trying…");
+    };
+    check();
+    const unsubscribe = convex.subscribeToConnectionState(check);
+    // A request that goes unanswered only gets older, and the client says nothing about that.
+    const ticker = setInterval(check, 1000);
+    addEventListener("online", check);
+    addEventListener("offline", check);
+    return () => {
+      unsubscribe();
+      clearInterval(ticker);
+      removeEventListener("online", check);
+      removeEventListener("offline", check);
+    };
+  }, [convex]);
+  if (!banner) return null;
   return (
     <p className="sticker-sm fixed inset-x-0 top-[70px] z-50 mx-auto w-fit rounded-full bg-tomato px-5 py-2 font-bold whitespace-nowrap text-milk sm:top-4 short:top-2.5" role="status">
-      {hasEverConnected ? "Lost the track. Getting back on…" : "Can't reach the track yet. Still trying…"}
+      {banner}
     </p>
   );
 }

@@ -62,7 +62,8 @@ export function Track({ code }: { code: string }) {
   const nextRace = useMutation(api.rooms.nextRace);
   const holdPodium = useMutation(api.rooms.holdPodium);
   const wake = useMutation(api.rooms.wake);
-  const online = useCallback(() => convex.connectionState().isWebSocketConnected, [convex]);
+  // The socket can look open for a minute after the network under it has gone.
+  const online = useCallback(() => navigator.onLine && convex.connectionState().isWebSocketConnected, [convex]);
 
   // An old track has no race until somebody opens its link again.
   const [missing, setMissing] = useState(false);
