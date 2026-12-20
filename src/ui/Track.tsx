@@ -7,7 +7,7 @@ import { parseCall } from "../../shared/parser";
 import { sound } from "../audio/sound";
 import { casterId, tabId } from "../lib/caster";
 import { serverNow, useClockSet } from "../lib/clock";
-import { shareReplay, touch } from "../lib/share";
+import { holdUntil, shareReplay, touch } from "../lib/share";
 import { recall, remember } from "../lib/storage";
 import { Show, type RaceView, type Snapshot } from "../race/show";
 import { Joiner, spokenNothing } from "../voice/join";
@@ -21,7 +21,7 @@ import { qr } from "./qr";
 import { keepReplay, keptReplay, visitTrack } from "./trail";
 
 const EMPTY: Snapshot = { phase: "waiting", count: null, caption: null, finishers: [], podiumFor: 0 };
-/** Saving a voice can outlast one hold of the podium (8 s on the server), so it holds again this often. */
+/** Saving a voice or sending a replay can outlast one hold of the podium (8 s on the server), so it holds again this often. */
 const HOLD_AGAIN_MS = 5000;
 /** Backed this far in, a runner wins about four races in ten. Backed at the start, hardly more than one in four. */
 const BET_FROM_MS = 15_000;
@@ -555,11 +555,8 @@ function QrCode({ grid }: { grid: boolean[][] }) {
 /** The replay, with a line saying who won. A loud button when you called the winner, and a quiet link when you didn't. */
 function ShareReplay({ raceId, text, onShare, brag = false }: { raceId: string; text: string; onShare: () => void; brag?: boolean }) {
   const [copied, setCopied] = useState(false);
-  const send = () => {
-    // Holds the podium on every screen while the share sheet is open.
-    onShare();
-    void shareReplay(`${location.origin}/replay/${raceId}`, text).then(setCopied);
-  };
+  // The next race would start behind the share sheet, on every screen, while the sender is still picking a friend.
+  const send = () => void holdUntil(shareReplay(`${location.origin}/replay/${raceId}`, text), onShare, HOLD_AGAIN_MS).then(setCopied);
   if (brag) return <Button tone="sky" className={ON_PODIUM} onClick={send}><ShareIcon />{copied ? "Copied!" : "Brag about it"}</Button>;
   return <button type="button" className={TEXT_LINK} onClick={send}>{copied ? "Replay copied" : "Send the replay"}</button>;
 }

@@ -14,3 +14,13 @@ export function shareReplay(url: string, text: string): Promise<boolean> {
     return false;
   });
 }
+
+/**
+ * One hold of the podium lasts 8 s on the server, and picking who to send a replay to in a share sheet takes longer,
+ * so it is held again every so often until the sheet closes.
+ */
+export function holdUntil<T>(work: Promise<T>, hold: () => void, everyMs: number): Promise<T> {
+  hold();
+  const holding = setInterval(hold, everyMs);
+  return work.finally(() => clearInterval(holding));
+}

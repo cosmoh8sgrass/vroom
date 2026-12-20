@@ -55,7 +55,7 @@ export function Replay({ raceId }: { raceId: string }) {
     void sound.ready().then(() => setStartedAt(performance.now() + LEAD_IN_MS));
   };
 
-  const who = replay && replay.race.calls.length > 0 ? casters(replay.race.calls.map((c) => c.casterName)) : null;
+  const who = replay ? casters(replay.race.calls.map((c) => c.casterName)) : null;
   // A tab named after the winner would spoil the race for whoever it was sent to.
   useEffect(() => {
     if (!who) return;
@@ -82,14 +82,14 @@ export function Replay({ raceId }: { raceId: string }) {
           ) : (
             <>
               <h1 className="sticker max-w-[900px] rotate-[-1.2deg] rounded-2xl bg-ink px-6 py-4 font-display text-[clamp(20px,3.1vw,42px)] leading-[1.12] text-balance">
-                <span className="text-sun">{casters(replay.race.calls.map((c) => c.casterName))}</span> called this race. Everything they said happened.
+                <span className="text-sun">{who}</span> called this race. Everything they said happened.
               </h1>
-              <div className="flex flex-col items-center gap-4">
-                {/* Down here, clear of the runners at the start line, who take up the left two fifths of a wide screen. A landscape phone has no room for them. */}
+              <div className="flex max-w-full flex-col items-center gap-4">
+                {/* Down here, clear of the runners at the start line, who take up the left third of a wide screen and more higher up. A long call is cut short before it reaches them. A landscape phone has no room for any. */}
                 {quotes.length > 0 && (
                   <ul className="flex max-w-[min(460px,40vw)] flex-wrap justify-center gap-2 short:hidden tall:max-w-[min(100%,460px)]" aria-label="Some of what they said">
                     {quotes.map((quote, i) => (
-                      <li key={quote} className={`max-w-full truncate rounded-full border-[2.5px] border-ink bg-milk px-3.5 py-1 text-[15px] font-bold text-ink sm:text-base ${ROOM_FOR[i]}`}>“{quote}”</li>
+                      <li key={quote} className={`max-w-[min(100%,30vw)] truncate rounded-full border-[2.5px] border-ink bg-milk px-3.5 py-1 text-[15px] font-bold text-ink sm:text-base tall:max-w-full ${ROOM_FOR[i]}`}>“{quote}”</li>
                     ))}
                   </ul>
                 )}
