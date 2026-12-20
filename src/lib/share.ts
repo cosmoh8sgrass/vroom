@@ -17,10 +17,12 @@ export function shareReplay(url: string, text: string): Promise<boolean> {
 
 /**
  * One hold of the podium lasts 8 s on the server, and picking who to send a replay to in a share sheet takes longer,
- * so it is held again every so often until the sheet closes.
+ * so it is held again every so often until the sheet closes. A sheet that never answers would otherwise hold every
+ * later podium in the tab too, so the holding also stops once this podium is gone.
  */
-export function holdUntil<T>(work: Promise<T>, hold: () => void, everyMs: number): Promise<T> {
+export function holdUntil<T>(work: Promise<T>, hold: () => void, everyMs: number, gone: AbortSignal): Promise<T> {
   hold();
   const holding = setInterval(hold, everyMs);
+  gone.addEventListener("abort", () => clearInterval(holding), { once: true });
   return work.finally(() => clearInterval(holding));
 }

@@ -555,9 +555,29 @@ function QrCode({ grid }: { grid: boolean[][] }) {
 /** The replay, with a line saying who won. A loud button when you called the winner, and a quiet link when you didn't. */
 function ShareReplay({ raceId, text, onShare, brag = false }: { raceId: string; text: string; onShare: () => void; brag?: boolean }) {
   const [copied, setCopied] = useState(false);
+  const gone = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const podium = new AbortController();
+    gone.current = podium;
+    return () => podium.abort();
+  }, []);
   // The next race would start behind the share sheet, on every screen, while the sender is still picking a friend.
-  const send = () => void holdUntil(shareReplay(`${location.origin}/replay/${raceId}`, text), onShare, HOLD_AGAIN_MS).then(setCopied);
-  if (brag) return <Button tone="sky" className={ON_PODIUM} onClick={send}><ShareIcon />{copied ? "Copied!" : "Brag about it"}</Button>;
+  const send = () => {
+    if (!gone.current) return;
+    void holdUntil(shareReplay(`${location.origin}/replay/${raceId}`, text), onShare, HOLD_AGAIN_MS, gone.current.signal).then(setCopied);
+  };
+  if (brag) {
+    // Both labels take the same room, so the button doesn't jump rows under the cursor when it says it copied.
+    return (
+      <Button tone="sky" className={ON_PODIUM} onClick={send}>
+        <ShareIcon />
+        <span className="grid">
+          <span className={`col-start-1 row-start-1 ${copied ? "invisible" : ""}`}>Brag about it</span>
+          <span className={`col-start-1 row-start-1 ${copied ? "" : "invisible"}`}>Copied!</span>
+        </span>
+      </Button>
+    );
+  }
   return <button type="button" className={TEXT_LINK} onClick={send}>{copied ? "Replay copied" : "Send the replay"}</button>;
 }
 
