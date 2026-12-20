@@ -48,4 +48,16 @@ describe("look", () => {
     seen = look(seen, line({ connections: 2, ...goodbye }), NOW + 21_900);
     expect(seen.banner).toBe(true);
   });
+  it("doesn't blame the line for a hold that waited behind a slow voice upload", () => {
+    const hold = { inflightMutations: 1, oldestRequest: NOW - 6000 };
+    let seen: Seen = look(null, fine, NOW - 7000);
+    for (let t = NOW - 6000; t <= NOW; t += 1000) seen = look(seen, line({ inflightActions: 1, ...hold }), t);
+    expect(seen.banner).toBe(false);
+    // The upload is in, and the hold queued behind it is answered next, so its age says nothing yet.
+    seen = look(seen, line(hold), NOW + 1000);
+    expect(seen.banner).toBe(false);
+    // Still unanswered well after that, it went nowhere.
+    for (let t = NOW + 2000; t <= NOW + 5000; t += 1000) seen = look(seen, line(hold), t);
+    expect(seen.banner).toBe(true);
+  });
 });
