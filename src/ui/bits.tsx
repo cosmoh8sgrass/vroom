@@ -2,7 +2,7 @@ import { useConvex } from "convex/react";
 import { useEffect, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { RACERS } from "../../shared/cast";
 import { sound } from "../audio/sound";
-import { DOWN_GRACE_MS, trouble } from "../lib/connection";
+import { look, type Seen } from "../lib/connection";
 import { go } from "../lib/route";
 
 export function Link({ to, className = "", children }: { to: string; className?: string; children: ReactNode }) {
@@ -126,27 +126,19 @@ export function Offline() {
   const convex = useConvex();
   const [banner, setBanner] = useState<string | null>(null);
   useEffect(() => {
-    let troubleSince: number | null = null;
-    let lost = false;
+    let seen: Seen | null = null;
     const check = () => {
       const state = convex.connectionState();
-      const now = Date.now();
-      const why = trouble({
+      seen = look(seen, {
         onLine: navigator.onLine,
         connected: state.isWebSocketConnected,
+        connections: state.connectionCount,
+        visible: !document.hidden,
         inflightMutations: state.inflightMutations,
         inflightActions: state.inflightActions,
         oldestRequest: state.timeOfOldestInflightRequest?.getTime() ?? null,
-      }, now);
-      if (why === null) {
-        troubleSince = null;
-        lost = false;
-      } else {
-        troubleSince ??= now;
-        // Once up, it stays up until the line is fine again, rather than flickering as the reason changes.
-        lost ||= why === "stuck" || now - troubleSince >= DOWN_GRACE_MS;
-      }
-      setBanner(!lost ? null : state.hasEverConnected ? "Lost the track. Getting back on…" : "Can't reach the track yet. Still trying…");
+      }, Date.now());
+      setBanner(!seen.banner ? null : state.hasEverConnected ? "Lost the track. Getting back on…" : "Can't reach the track yet. Still trying…");
     };
     check();
     const unsubscribe = convex.subscribeToConnectionState(check);
@@ -154,11 +146,13 @@ export function Offline() {
     const ticker = setInterval(check, 1000);
     addEventListener("online", check);
     addEventListener("offline", check);
+    document.addEventListener("visibilitychange", check);
     return () => {
       unsubscribe();
       clearInterval(ticker);
       removeEventListener("online", check);
       removeEventListener("offline", check);
+      document.removeEventListener("visibilitychange", check);
     };
   }, [convex]);
   if (!banner) return null;

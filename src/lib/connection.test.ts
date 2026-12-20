@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { trouble, type Line } from "./connection";
+import { look, trouble, type Line, type Seen } from "./connection";
 
 const NOW = 1_000_000;
-const fine: Line = { onLine: true, connected: true, inflightMutations: 0, inflightActions: 0, oldestRequest: null };
+const fine: Line = { onLine: true, connected: true, connections: 1, visible: true, inflightMutations: 0, inflightActions: 0, oldestRequest: null };
 const line = (change: Partial<Line>): Line => ({ ...fine, ...change });
 
 describe("trouble", () => {
@@ -22,7 +22,30 @@ describe("trouble", () => {
     expect(trouble(line({ inflightActions: 1, oldestRequest: NOW - 10_000 }), NOW)).toBeNull();
     expect(trouble(line({ inflightActions: 1, inflightMutations: 1, oldestRequest: NOW - 10_000 }), NOW)).toBeNull();
   });
-  it("stays stuck once the socket finally gives up, so the banner doesn't wait all over again", () => {
-    expect(trouble(line({ connected: false, inflightMutations: 1, oldestRequest: NOW - 60_000 }), NOW)).toBe("stuck");
+  it("gives a closed socket its grace, however old the call waiting on it", () => {
+    expect(trouble(line({ connected: false, inflightMutations: 1, oldestRequest: NOW - 60_000 }), NOW)).toBe("down");
+  });
+});
+
+describe("look", () => {
+  it("doesn't blame the line for a goodbye left unanswered while the phone was put away", () => {
+    const goodbye = { inflightMutations: 1, oldestRequest: NOW };
+    let seen: Seen = look(null, fine, NOW - 1000);
+    // Hidden, the tab says goodbye. The phone ticks on for a while, then sleeps before the answer comes.
+    for (let t = NOW; t <= NOW + 6000; t += 1000) seen = look(seen, line({ visible: false, ...goodbye }), t);
+    expect(seen.banner).toBe(false);
+    // It wakes to the old socket still looking open, the answer not read yet...
+    seen = look(seen, line(goodbye), NOW + 16_000);
+    expect(seen.banner).toBe(false);
+    // ...though the socket died in its sleep. A new one sends the goodbye again, still dated before it.
+    seen = look(seen, line({ connected: false, ...goodbye }), NOW + 16_050);
+    expect(seen.banner).toBe(false);
+    for (let t = NOW + 16_900; t <= NOW + 20_900; t += 1000) {
+      seen = look(seen, line({ connections: 2, ...goodbye }), t);
+      expect(seen.banner).toBe(false);
+    }
+    // Unanswered for longer than that on the new socket, the line is dead after all.
+    seen = look(seen, line({ connections: 2, ...goodbye }), NOW + 21_900);
+    expect(seen.banner).toBe(true);
   });
 });

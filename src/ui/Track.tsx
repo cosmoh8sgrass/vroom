@@ -62,8 +62,8 @@ export function Track({ code }: { code: string }) {
   const nextRace = useMutation(api.rooms.nextRace);
   const holdPodium = useMutation(api.rooms.holdPodium);
   const wake = useMutation(api.rooms.wake);
-  // The socket can look open for a minute after the network under it has gone.
-  const online = useCallback(() => navigator.onLine && convex.connectionState().isWebSocketConnected, [convex]);
+  // Just the socket: only tabs move a race on, so a browser that wrongly says it's offline mustn't stall the track.
+  const online = useCallback(() => convex.connectionState().isWebSocketConnected, [convex]);
 
   // An old track has no race until somebody opens its link again.
   const [missing, setMissing] = useState(false);
@@ -188,8 +188,9 @@ export function Track({ code }: { code: string }) {
     if (!show || !view) return no("Getting the track ready. Try again in a second.");
     // A mic left on hears the podium being read out and the room cheering. None of that is a late call.
     if (snapshot.phase === "podium") return source === "voice" ? false : no("That race is over. Save it for the next one.");
-    // Sent now, it would wait for the connection and land long after its moment.
-    if (!online()) return no("You're offline, so the track can't hear you. Hang on.");
+    // Sent now, it would wait for the connection and land long after its moment. The socket can look
+    // open for a minute after the network under it has gone.
+    if (!navigator.onLine || !online()) return no("You're offline, so the track can't hear you. Hang on.");
     const checkingMic = source === "voice" && (micCheck.current || !veteran);
     if (source === "voice") micCheck.current = false;
     const { events, improvised } = parseCall(text, { lastRacer: lastRacer(view) });
