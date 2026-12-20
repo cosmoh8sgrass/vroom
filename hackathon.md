@@ -13,7 +13,7 @@
 - **Auth:** none
 - **AI models:** AssemblyAI universal-3-6-pro (speech to text), AssemblyAI text to speech with the aai-brayden voice, FLUX Schnell through Treg (pictures)
 - **Started:** 2026-12-18T17:00:44Z
-- **Last updated:** 2026-12-20T09:12:25Z
+- **Last updated:** 2026-12-20T15:13:03Z
 
 ## Partner evidence
 
@@ -111,3 +111,19 @@ deploy script). Published the repository. Before publishing, the history was
 rewritten to store commit times in UTC and to leave out the agent skill folders
 that came with the starter; each commit's contents, message and moment are
 otherwise unchanged, and the ids above point at the rewritten commits.
+
+### 2026-12-20 - c6bfa53
+An improvement round after a fourth review, from four angles: a first-time
+player, a judge, robustness and sharing. On a phone, a runner's chaser ("A shark
+chases Kevin") now stays on screen and in front of the other runners; before, it
+was hidden or cut off in 4 of 6 calls (`src/race/stage.ts`, `src/race/acting.ts`).
+A replay's first screen quotes the calls that were made, and the podium and the
+replay page send the replay with a line of words, through the share sheet on a
+phone (`src/ui/Replay.tsx`, `src/lib/share.ts`, `src/ui/Track.tsx`). The offline
+banner shows within about 3 s when the network drops, instead of up to a minute
+(`src/lib/connection.ts`, `src/ui/bits.tsx`). The traffic cone and pineapple were
+redrawn through Treg. The README opens with a short clip and a replay link, and
+gives the measured voice timing: over 17 spoken test calls, half landed on the
+caller's track within 0.55 s of the end of speech. Lint and tests run on every
+push (`.github/workflows/ci.yml`). Redeployed and checked live on a phone-sized
+screen.
