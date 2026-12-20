@@ -85,3 +85,17 @@ export function clip(text: string): string {
   const cut = text.lastIndexOf(" ");
   return cut > 0 ? `${text.slice(0, cut).replace(/[\s,;:-]+$/, "")}…` : text;
 }
+
+/** A few things said in a race, to quote before its replay plays. A bet would give away who won, so none are quoted. */
+export function teasers(calls: readonly { text: string }[], most = 3): string[] {
+  const said = calls.filter((c) => !backsToWin(c.text)).map((c) => c.text.trim()).filter(Boolean);
+  return [...new Set(said.map((text) => clip(text[0].toUpperCase() + text.slice(1))))].slice(0, most);
+}
+
+/** The words that go with a replay link. Calling the winner is the one thing worth bragging about, so it leads. */
+export function shareLine(winner: number, caller: Verdict | null): string {
+  const won = `${RACERS[winner].name} won`;
+  if (caller?.stamp?.mine) return `I called it: ${won}. Watch the race:`;
+  if (caller?.stamp) return `${caller.stamp.name} called it: ${won}. Watch the race:`;
+  return `${won}, and whatever the commentator said happened. Watch the race:`;
+}

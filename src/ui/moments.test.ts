@@ -3,7 +3,7 @@ import { LEADER, RACERS } from "../../shared/cast";
 import type { GameEvent } from "../../shared/effects";
 import { parseCall } from "../../shared/parser";
 import type { CallView, Caption } from "../race/show";
-import { backs, calledIt, clip, firstEver, namedNobody, prediction, verdict } from "./moments";
+import { backs, calledIt, clip, firstEver, namedNobody, prediction, shareLine, teasers, verdict } from "./moments";
 
 const call = (id: string, atMs: number, events: GameEvent[], text = "Kevin will win"): CallView => ({ id, casterName: `Caster ${id}`, text, source: "typed", atMs, events, improvised: false, heardMs: null });
 const caption = (events: GameEvent[], by: string | null = "Velvet Otter"): Caption => ({ key: "k", text: "", by, mine: false, events, improvised: false, heardMs: null });
@@ -114,6 +114,22 @@ describe("clip", () => {
     const finished = `${"Moose runs ".repeat(18)}fast.`.padStart(200, "a");
     expect(clip(finished)).toBe(finished);
     expect(clip("a".repeat(200))).toBe("a".repeat(200));
+  });
+});
+
+describe("teasers", () => {
+  it("quotes the first things said, but no bets, as they would give away who won", () => {
+    const said = ["moose slips on a banana", "Calling it: Toast", "Kevin is going to win this", "A shark chases Kevin", "moose slips on a banana", "My money's on Crab", "Make Grandma giant", "The floor is lava"];
+    expect(teasers(said.map((text) => ({ text })))).toEqual(["Moose slips on a banana", "A shark chases Kevin", "Make Grandma giant"]);
+  });
+});
+
+describe("shareLine", () => {
+  const TOAST = 2;
+  it("brags when this browser called the winner, and otherwise names the winner", () => {
+    expect(shareLine(TOAST, { stamp: { name: "Velvet Otter", mine: true }, missed: null })).toBe("I called it: Toast won. Watch the race:");
+    expect(shareLine(TOAST, { stamp: { name: "Velvet Otter", mine: false }, missed: { racer: 5, place: 3 } })).toBe("Velvet Otter called it: Toast won. Watch the race:");
+    expect(shareLine(TOAST, null)).toBe("Toast won, and whatever the commentator said happened. Watch the race:");
   });
 });
 

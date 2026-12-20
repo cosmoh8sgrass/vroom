@@ -1,0 +1,16 @@
+/** Phones have a real share sheet. A computer is better served by its clipboard, or by the phone beside it. */
+export const touch = () => matchMedia("(pointer: coarse)").matches;
+
+/**
+ * A replay link and the words that go with it: the share sheet on a phone, the clipboard on a computer.
+ * True once the words are on the clipboard, so the button can say so.
+ */
+export function shareReplay(url: string, text: string): Promise<boolean> {
+  // The share sheet only opens from inside the tap, so nothing may be awaited before it.
+  if (navigator.share && touch()) return navigator.share({ title: "Vroom", text, url }).then(() => false, () => false);
+  const words = `${text} ${url}`;
+  return navigator.clipboard.writeText(words).then(() => true, () => {
+    window.prompt("Copy this and send it", words);
+    return false;
+  });
+}

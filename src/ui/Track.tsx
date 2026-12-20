@@ -7,14 +7,15 @@ import { parseCall } from "../../shared/parser";
 import { sound } from "../audio/sound";
 import { casterId, tabId } from "../lib/caster";
 import { serverNow, useClockSet } from "../lib/clock";
+import { shareReplay, touch } from "../lib/share";
 import { recall, remember } from "../lib/storage";
 import { Show, type RaceView, type Snapshot } from "../race/show";
 import { Joiner, spokenNothing } from "../voice/join";
 import { Mic, type Heard, type MicState } from "../voice/mic";
 import { transcriber } from "../voice/transcribe";
-import { Button, EyeIcon, FriendIcon, Link, Logo, MicIcon, NewTab, ReplayIcon, SoundButton } from "./bits";
+import { Button, EyeIcon, FriendIcon, Link, Logo, MicIcon, NewTab, ReplayIcon, ShareIcon, SoundButton } from "./bits";
 import { Desk } from "./Desk";
-import { backs, namedNobody, podiumCaller, SPOKEN_GRACE_MS } from "./moments";
+import { backs, namedNobody, podiumCaller, shareLine, SPOKEN_GRACE_MS } from "./moments";
 import { CaptionBand, Countdown, Result } from "./Overlay";
 import { qr } from "./qr";
 import { keepReplay, keptReplay, visitTrack } from "./trail";
@@ -45,8 +46,6 @@ interface Take { raceId: string; fromMs: number; toMs: number; blob: Promise<Blo
  * One that opened by itself goes away again, as somebody calling by voice may never click to close it.
  */
 type Inviting = { share: boolean } | null;
-
-const touch = () => matchMedia("(pointer: coarse)").matches;
 
 /** Who "he" means: whoever the last call was about. */
 const lastRacer = (view: RaceView) => view.calls.at(-1)?.events.map((e) => e.who).find((w) => w !== undefined && w >= 0) ?? null;
@@ -398,6 +397,9 @@ export function Track({ code }: { code: string }) {
     );
   }
 
+  const caller = view ? podiumCaller(show, view.calls, snapshot.finishers) : null;
+  const shared = view && view.calls.length > 0 ? { raceId: view.id, text: shareLine(snapshot.finishers[0] ?? 0, caller) } : null;
+
   return (
     <main className="relative h-full overflow-hidden bg-sun select-none" onPointerDown={() => { idle.current = 0; }}>
       <h1 className="sr-only">Vroom: a race where whatever the commentator says happens</h1>
@@ -429,7 +431,7 @@ export function Track({ code }: { code: string }) {
       <Countdown count={snapshot.count} />
       {snapshot.phase !== "podium" && <div ref={deskBox} className="contents"><Desk mic={mic} micState={micState} talking={talking} hint={hint} text={text} setText={setText} onMic={toggleMic} onSend={send} firstTime={!veteran} betTime={betTime} alone={alone} /></div>}
 
-      <Result snapshot={snapshot} recap={view?.recapText ?? null} caller={view ? podiumCaller(show, view.calls, snapshot.finishers) : null}>
+      <Result snapshot={snapshot} recap={view?.recapText ?? null} caller={caller}>
         <Button tone="tomato" className={`px-6 text-lg max-sm:px-4 max-sm:text-base ${ON_PODIUM}`} onClick={skip}>
           {resting ? "Still there? Race again" : <>Next race<NextIn until={podiumUntil} /></>}
         </Button>
@@ -438,6 +440,8 @@ export function Track({ code }: { code: string }) {
             <NewTab href={`/replay/${view.id}`} tone="sun" className={ON_PODIUM} onClick={hold}>
               <ReplayIcon /><span className="low:hidden">Watch the replay</span><span className="hidden low:inline">Replay</span>
             </NewTab>
+            {/* Calling the winner is the moment somebody wants to tell a friend about, so then it gets a button of its own. */}
+            {shared && caller?.stamp?.mine && <ShareReplay key={`brag:${shared.raceId}`} {...shared} onShare={hold} brag />}
             {/* The server takes a voice only once it has settled who won. */}
             {view.result && <AddVoice key={view.id} raceId={view.id} takes={takes} tell={tell} hold={hold} spoken={view.calls.filter((c) => c.source === "voice" && (show?.isMine(c.id) ?? false)).map((c) => c.atMs)} />}
           </>
@@ -451,7 +455,7 @@ export function Track({ code }: { code: string }) {
           </Button>
         )}
         <div className="flex w-full flex-wrap items-center gap-x-5 gap-y-2 tall:justify-center low:gap-x-3 low:gap-y-1 low:text-[15px]">
-          {view && view.calls.length > 0 && <CopyReplay key={view.id} raceId={view.id} onCopy={hold} />}
+          {shared && !caller?.stamp?.mine && <ShareReplay key={shared.raceId} {...shared} onShare={hold} />}
           <Link to="/museum" className={TEXT_LINK}>Things people called</Link>
         </div>
         {hint && <p className="w-full text-[15px] text-sun" role="status">{hint}</p>}
@@ -548,14 +552,16 @@ function QrCode({ grid }: { grid: boolean[][] }) {
   );
 }
 
-function CopyReplay({ raceId, onCopy }: { raceId: string; onCopy: () => void }) {
+/** The replay, with a line saying who won. A loud button when you called the winner, and a quiet link when you didn't. */
+function ShareReplay({ raceId, text, onShare, brag = false }: { raceId: string; text: string; onShare: () => void; brag?: boolean }) {
   const [copied, setCopied] = useState(false);
-  const copy = () => {
-    onCopy();
-    const url = `${location.origin}/replay/${raceId}`;
-    void navigator.clipboard.writeText(url).then(() => setCopied(true), () => window.prompt("Copy this link", url));
+  const send = () => {
+    // Holds the podium on every screen while the share sheet is open.
+    onShare();
+    void shareReplay(`${location.origin}/replay/${raceId}`, text).then(setCopied);
   };
-  return <button type="button" className={TEXT_LINK} onClick={copy}>{copied ? "Replay link copied" : "Copy replay link"}</button>;
+  if (brag) return <Button tone="sky" className={ON_PODIUM} onClick={send}><ShareIcon />{copied ? "Copied!" : "Brag about it"}</Button>;
+  return <button type="button" className={TEXT_LINK} onClick={send}>{copied ? "Replay copied" : "Send the replay"}</button>;
 }
 
 interface VoiceProps {

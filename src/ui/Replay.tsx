@@ -2,9 +2,10 @@ import { useQuery } from "convex/react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../../convex/_generated/api";
 import { sound } from "../audio/sound";
+import { shareReplay } from "../lib/share";
 import { Show, type RaceView, type Snapshot } from "../race/show";
-import { Button, Link, Logo, SoundButton } from "./bits";
-import { podiumCaller } from "./moments";
+import { Button, Link, Logo, ShareIcon, SoundButton } from "./bits";
+import { podiumCaller, shareLine, teasers } from "./moments";
 import { CaptionBand, Countdown, Result } from "./Overlay";
 
 const EMPTY: Snapshot = { phase: "waiting", count: null, caption: null, finishers: [], podiumFor: 0 };
@@ -13,6 +14,11 @@ const empty = () => EMPTY;
 const LEAD_IN_MS = 3000;
 /** Until somebody presses play, everyone waits at the start line. */
 const BEFORE_MS = -10_000;
+/**
+ * On an upright phone the runners stand down to two thirds of the way, so the grass under them, and with it
+ * the room for quotes, shrinks with the height. With the browser's bars showing, one is often all that fits.
+ */
+const ROOM_FOR = ["", "tall:[@media(max-height:700px)]:hidden", "low:hidden"];
 
 /** The same race again, worked out from the same calls. Nothing was filmed. */
 export function Replay({ raceId }: { raceId: string }) {
@@ -49,6 +55,17 @@ export function Replay({ raceId }: { raceId: string }) {
     void sound.ready().then(() => setStartedAt(performance.now() + LEAD_IN_MS));
   };
 
+  const who = replay && replay.race.calls.length > 0 ? casters(replay.race.calls.map((c) => c.casterName)) : null;
+  // A tab named after the winner would spoil the race for whoever it was sent to.
+  useEffect(() => {
+    if (!who) return;
+    const was = document.title;
+    document.title = `${who} called a race · Vroom`;
+    return () => { document.title = was; };
+  }, [who]);
+  const quotes = replay ? teasers(replay.race.calls) : [];
+  const caller = replay ? podiumCaller(show, replay.race.calls as RaceView["calls"], snapshot.finishers) : null;
+
   return (
     <main className="relative h-full overflow-hidden bg-sun select-none">
       <canvas ref={canvas} className="absolute inset-0 size-full" aria-hidden />
@@ -68,6 +85,14 @@ export function Replay({ raceId }: { raceId: string }) {
                 <span className="text-sun">{casters(replay.race.calls.map((c) => c.casterName))}</span> called this race. Everything they said happened.
               </h1>
               <div className="flex flex-col items-center gap-4">
+                {/* Down here, clear of the runners at the start line, who take up the left two fifths of a wide screen. A landscape phone has no room for them. */}
+                {quotes.length > 0 && (
+                  <ul className="flex max-w-[min(460px,40vw)] flex-wrap justify-center gap-2 short:hidden tall:max-w-[min(100%,460px)]" aria-label="Some of what they said">
+                    {quotes.map((quote, i) => (
+                      <li key={quote} className={`max-w-full truncate rounded-full border-[2.5px] border-ink bg-milk px-3.5 py-1 text-[15px] font-bold text-ink sm:text-base ${ROOM_FOR[i]}`}>“{quote}”</li>
+                    ))}
+                  </ul>
+                )}
                 <Button tone="tomato" className="sticker px-10 py-5 font-display text-2xl" onClick={play}>Watch it happen</Button>
                 <p className="font-bold text-milk">{replay.race.calls.length} {replay.race.calls.length === 1 ? "call" : "calls"}{replay.recordings.length > 0 ? ", with the caster's own voice. Sound on." : ""}</p>
               </div>
@@ -80,12 +105,20 @@ export function Replay({ raceId }: { raceId: string }) {
           <Link to="/" className="press sticker rounded-full bg-tomato px-7 py-4 font-display text-xl text-milk">Call your own race</Link>
         </div>
       )}
-      <Result snapshot={snapshot} recap={replay?.race.recapText ?? null} caller={replay ? podiumCaller(show, replay.race.calls as RaceView["calls"], snapshot.finishers) : null}>
+      <Result snapshot={snapshot} recap={replay?.race.recapText ?? null} caller={caller}>
         <Link to="/" className="press sticker-sm rounded-full bg-tomato px-6 py-3 text-lg font-bold text-milk">Call your own race</Link>
         <Button className="py-3" onClick={play}>Watch again</Button>
+        <SendRace raceId={raceId} text={shareLine(snapshot.finishers[0] ?? 0, caller)} />
       </Result>
     </main>
   );
+}
+
+/** Whoever was sent a replay can send it on. */
+function SendRace({ raceId, text }: { raceId: string; text: string }) {
+  const [copied, setCopied] = useState(false);
+  const send = () => void shareReplay(`${location.origin}/replay/${raceId}`, text).then(setCopied);
+  return <Button className="py-3" onClick={send}><ShareIcon />{copied ? "Copied!" : "Send this race"}</Button>;
 }
 
 function casters(names: string[]): string {

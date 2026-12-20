@@ -38,6 +38,7 @@ const TONES = {
   milk: "bg-milk text-ink hover:bg-white",
   ink: "bg-ink text-cream hover:bg-plum",
   mint: "bg-mint text-ink hover:bg-[#7cecc2]",
+  sky: "bg-sky text-ink hover:bg-[#74d1ff]",
 } as const;
 
 const BUTTON = "press sticker-sm inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 font-bold whitespace-nowrap";
@@ -75,6 +76,9 @@ export const ReplayIcon = () => (
 );
 export const SendIcon = () => (
   <svg {...svg} className="size-5"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+);
+export const ShareIcon = () => (
+  <svg {...svg} className="size-5"><path d="M12 14.5V3.5M7.5 8 12 3.5 16.5 8M5 12.5v8h14v-8" /></svg>
 );
 export const EyeIcon = () => (
   <svg {...svg} className="size-5">
